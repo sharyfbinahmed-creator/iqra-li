@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>اقرأ لي</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+    background: #0f172a;
+    color: #e2e8f0;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  h1 {
+    text-align: center;
+    color: #14b8a6;
+    margin-bottom: 16px;
+    font-size: 1.8rem;
+  }
+  .card {
+    background: #1e293b;
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 12px;
+  }
+  button {
+    background: #14b8a6;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 16px;
+    font-size: 1rem;
+    cursor: pointer;
+    width: 100%;
+    margin-bottom: 8px;
+    transition: background 0.2s;
+  }
+  button:disabled { background: #475569; cursor: not-allowed; }
+  button:active { background: #0d9488; }
+  input[type="file"] {
+    display: block;
+    width: 100%;
+    padding: 12px;
+    background: #334155;
+    color: #e2e8f0;
+    border: none;
+    border-radius: 8px;
+    margin-bottom: 8px;
+    font-size: 1rem;
+  }
+  input[type="range"] {
+    width: 100%;
+    margin: 8px 0;
+  }
+  label {
+    display: block;
+    margin-bottom: 6px;
+    color: #94a3b8;
+    font-size: 0.9rem;
+  }
+  #status {
+    text-align: center;
+    color: #94a3b8;
+    font-size: 0.9rem;
+    margin-bottom: 12px;
+  }
+  #text {
+    background: #0f172a;
+    padding: 12px;
+    border-radius: 8px;
+    max-height: 40vh;
+    overflow-y: auto;
+    line-height: 1.8;
+    font-size: 1rem;
+    white-space: pre-wrap;
+    color: #cbd5e1;
+  }
+  .row {
+    display: flex;
+    gap: 8px;
+  }
+  .row button { margin-bottom: 0; }
+  .info {
+    text-align: center;
+    color: #64748b;
+    font-size: 0.85rem;
+    margin-top: 12px;
+  }
+</style>
+</head>
+<body>
+  <h1>اقرأ لي 📖</h1>
+
+  <div class="card">
+    <input type="file" id="fileInput" accept=".txt,.pdf">
+    <div id="status">اختر كتاباً لبدء القراءة</div>
+  </div>
+
+  <div class="card">
+    <label>السرعة: <span id="speedVal">1.0</span></label>
+    <input type="range" id="speed" min="0.5" max="2" step="0.1" value="1">
+    <label>الصوت:</label>
+    <div class="row">
+      <button id="voiceMale" style="background:#0d9488">رجل</button>
+      <button id="voiceFemale" style="background:#475569">امرأة</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button id="playBtn">▶ بدء القراءة</button>
+      <button id="pauseBtn" disabled>⏸ إيقاف مؤقت</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="stopBtn" disabled>⏹ إيقاف</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div id="text">النص المستخرج سيظهر هنا...</div>
+  </div>
+
+  <div class="info">
+    يعمل بمحرك النطق في متصفح جوالك (بدون إنترنت بعد فتح الصفحة)
+  </div>
+
+<script>
+const fileInput = document.getElementById('fileInput');
+const status = document.getElementById('status');
+const textDiv = document.getElementById('text');
+const playBtn = document.getElementById('playBtn');
+const pauseBtn = document.getElementById('pauseBtn');
+const stopBtn = document.getElementById('stopBtn');
+const speed = document.getElementById('speed');
+const speedVal = document.getElementById('speedVal');
+const voiceMale = document.getElementById('voiceMale');
+const voiceFemale = document.getElementById('voiceFemale');
+
+let extractedText = '';
+let chunks = [];
+let currentChunk = 0;
+let isPlaying = false;
+let isPaused = false;
+let selectedGender = 'male';
+let voices = [];
+
+function loadVoices() {
+  voices = speechSynthesis.getVoices();
+}
+speechSynthesis.onvoiceschanged = loadVoices;
+loadVoices();
+
+fileInput.addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  status.textContent = 'جارٍ استخراج النص...';
+  textDiv.textContent = '...';
+  extractedText = '';
+
+  const ext = file.name.split('.').pop().toLowerCase();
+
+  try {
+    if (ext === 'txt') {
+      extractedText = await file.text();
+    } else if (ext === 'pdf') {
+      status.textContent = 'جارٍ تحميل قارئ PDF...';
+      if (typeof pdfjsLib === 'undefined') {
+        await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      }
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      let fullText = '';
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const content = await page.getTextContent();
+        fullText += content.items.map(item => item.str).join(' ') + '\n';
+      }
+      extractedText = fullText;
+    } else {
+      status.textContent = 'الصيغة غير مدعومة حالياً (TXT / PDF فقط)';
+      return;
+    }
+
+    extractedText = extractedText.replace(/\s+/g, ' ').trim();
+    if (extractedText.length === 0) {
+      status.textContent = 'لا يوجد نص في الملف (PDF مصور يحتاج OCR)';
+      return;
+    }
+
+    chunks = splitIntoChunks(extractedText, 200);
+    currentChunk = 0;
+    textDiv.textContent = chunks[0];
+    status.textContent = `تم استخراج ${chunks.length} مقطع - جاهز للقراءة`;
+    playBtn.disabled = false;
+    stopBtn.disabled = true;
+    pauseBtn.disabled = true;
+  } catch (err) {
+    status.textContent = 'خطأ: ' + err.message;
+  }
+});
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+function splitIntoChunks(text, maxLen) {
+  const sentences = text.split(/(?<=[.!?؟۔])\s+/);
+  const result = [];
+  let current = '';
+  for (const s of sentences) {
+    if ((current + s).length > maxLen && current) {
+      result.push(current.trim());
+      current = '';
+    }
+    current += s + ' ';
+  }
+  if (current.trim()) result.push(current.trim());
+  return result.length ? result : [text];
+}
+
+speed.addEventListener('input', () => {
+  speedVal.textContent = speed.value;
+});
+
+voiceMale.addEventListener('click', () => {
+  selectedGender = 'male';
+  voiceMale.style.background = '#0d9488';
+  voiceFemale.style.background = '#475569';
+});
+voiceFemale.addEventListener('click', () => {
+  selectedGender = 'female';
+  voiceFemale.style.background = '#0d9488';
+  voiceMale.style.background = '#475569';
+});
+
+function pickVoice() {
+  if (!voices.length) return null;
+  const arabic = voices.filter(v => v.lang.startsWith('ar'));
+  if (arabic.length === 0) return voices[0];
+  const female = arabic.find(v => /female|نساء|هند|سلمى|ليلى/i.test(v.name));
+  const male = arabic.find(v => /male|رجل|شبيه|ماجد/i.test(v.name));
+  if (selectedGender === 'female' && female) return female;
+  if (selectedGender === 'male' && male) return male;
+  return arabic[0];
+}
+
+function speakChunk(index) {
+  if (index >= chunks.length) {
+    stop();
+    return;
+  }
+  currentChunk = index;
+  textDiv.textContent = chunks[index];
+  textDiv.scrollTop = 0;
+
+  const utter = new SpeechSynthesisUtterance(chunks[index]);
+  const voice = pickVoice();
+  if (voice) utter.voice = voice;
+  utter.lang = voice?.lang || 'ar-SA';
+  utter.rate = parseFloat(speed.value);
+
+  utter.onend = () => {
+    if (isPlaying && !isPaused) {
+      speakChunk(index + 1);
+    }
+  };
+  utter.onerror = (e) => {
+    if (e.error !== 'interrupted') {
+      status.textContent = 'خطأ في النطق: ' + e.error;
+    }
+  };
+  speechSynthesis.speak(utter);
+}
+
+playBtn.addEventListener('click', () => {
+  if (isPaused) {
+    speechSynthesis.resume();
+    isPaused = false;
+    pauseBtn.disabled = false;
+    playBtn.disabled = true;
+    return;
+  }
+  isPlaying = true;
+  isPaused = false;
+  playBtn.disabled = true;
+  pauseBtn.disabled = false;
+  stopBtn.disabled = false;
+  status.textContent = `يقرأ المقطع ${currentChunk + 1} من ${chunks.length}`;
+  speakChunk(currentChunk);
+});
+
+pauseBtn.addEventListener('click', () => {
+  speechSynthesis.pause();
+  isPaused = true;
+  pauseBtn.disabled = true;
+  playBtn.disabled = false;
+  playBtn.textContent = '▶ متابعة';
+});
+
+stopBtn.addEventListener('click', stop);
+
+function stop() {
+  speechSynthesis.cancel();
+  isPlaying = false;
+  isPaused = false;
+  currentChunk = 0;
+  playBtn.disabled = false;
+  playBtn.textContent = '▶ بدء القراءة';
+  pauseBtn.disabled = true;
+  stopBtn.disabled = true;
+  status.textContent = 'متوقف';
+}
+</script>
+</body>
+</html>
