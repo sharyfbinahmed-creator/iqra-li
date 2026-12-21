@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>اقرأ لي</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -35,10 +37,8 @@
     cursor: pointer;
     width: 100%;
     margin-bottom: 8px;
-    transition: background 0.2s;
   }
-  button:disabled { background: #475569; cursor: not-allowed; }
-  button:active { background: #0d9488; }
+  button:disabled { background: #475569; }
   input[type="file"] {
     display: block;
     width: 100%;
@@ -50,22 +50,10 @@
     margin-bottom: 8px;
     font-size: 1rem;
   }
-  input[type="range"] {
-    width: 100%;
-    margin: 8px 0;
-  }
-  label {
-    display: block;
-    margin-bottom: 6px;
-    color: #94a3b8;
-    font-size: 0.9rem;
-  }
-  #status {
-    text-align: center;
-    color: #94a3b8;
-    font-size: 0.9rem;
-    margin-bottom: 12px;
-  }
+  input[type="range"] { width: 100%; margin: 8px 0; }
+  label { display: block; margin-bottom: 6px; color: #94a3b8; font-size: 0.9rem; }
+  #status { text-align: center; color: #94a3b8; font-size: 0.9rem; margin-bottom: 12px; }
+  #progress { text-align: center; color: #14b8a6; font-size: 0.85rem; margin-bottom: 8px; }
   #text {
     background: #0f172a;
     padding: 12px;
@@ -77,10 +65,7 @@
     white-space: pre-wrap;
     color: #cbd5e1;
   }
-  .row {
-    display: flex;
-    gap: 8px;
-  }
+  .row { display: flex; gap: 8px; }
   .row button { margin-bottom: 0; }
   .info {
     text-align: center;
@@ -94,8 +79,9 @@
   <h1>اقرأ لي 📖</h1>
 
   <div class="card">
-    <input type="file" id="fileInput" accept=".txt,.pdf">
-    <div id="status">اختر كتاباً لبدء القراءة</div>
+    <input type="file" id="fileInput" accept=".txt,.pdf,image/*">
+    <div id="status">اختر كتاباً أو صورة لبدء القراءة</div>
+    <div id="progress"></div>
   </div>
 
   <div class="card">
@@ -123,12 +109,15 @@
   </div>
 
   <div class="info">
-    يعمل بمحرك النطق في متصفح جوالك (بدون إنترنت بعد فتح الصفحة)
+    يدعم: TXT • PDF نصي • PDF مصور (OCR عربي) • صور JPG/PNG
   </div>
 
 <script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
 const fileInput = document.getElementById('fileInput');
 const status = document.getElementById('status');
+const progress = document.getElementById('progress');
 const textDiv = document.getElementById('text');
 const playBtn = document.getElementById('playBtn');
 const pauseBtn = document.getElementById('pauseBtn');
@@ -145,17 +134,24 @@ let isPlaying = false;
 let isPaused = false;
 let selectedGender = 'male';
 let voices = [];
+let worker = null;
 
-function loadVoices() {
-  voices = speechSynthesis.getVoices();
-}
+function loadVoices() { voices = speechSynthesis.getVoices(); }
 speechSynthesis.onvoiceschanged = loadVoices;
 loadVoices();
+
+async function getOcrWorker() {
+  if (!worker) {
+    worker = await Tesseract.createWorker('ara');
+  }
+  return worker;
+}
 
 fileInput.addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  status.textContent = 'جارٍ استخراج النص...';
+  status.textContent = 'جارٍ المعالجة...';
+  progress.textContent = '';
   textDiv.textContent = '...';
   extractedText = '';
 
@@ -164,52 +160,71 @@ fileInput.addEventListener('change', async (e) => {
   try {
     if (ext === 'txt') {
       extractedText = await file.text();
+    } else if (file.type.startsWith('image/')) {
+      extractedText = await ocrImage(file);
     } else if (ext === 'pdf') {
-      status.textContent = 'جارٍ تحميل قارئ PDF...';
-      if (typeof pdfjsLib === 'undefined') {
-        await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-      }
       const arrayBuffer = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
       let fullText = '';
+
       for (let i = 1; i <= pdf.numPages; i++) {
+        status.textContent = `قراءة صفحة ${i} من ${pdf.numPages}...`;
         const page = await pdf.getPage(i);
         const content = await page.getTextContent();
-        fullText += content.items.map(item => item.str).join(' ') + '\n';
+        const pageText = content.items.map(item => item.str).join(' ').trim();
+        if (pageText.length > 10) {
+          fullText += pageText + '\n';
+        } else {
+          progress.textContent = `صفحة ${i} مصورة — جارٍ OCR...`;
+          const imgBlob = await pdfPageToImage(pdf, i);
+          const ocrText = await ocrImage(imgBlob);
+          fullText += ocrText + '\n';
+        }
       }
       extractedText = fullText;
     } else {
-      status.textContent = 'الصيغة غير مدعومة حالياً (TXT / PDF فقط)';
+      status.textContent = 'صيغة غير مدعومة';
       return;
     }
 
-    extractedText = extractedText.replace(/\s+/g, ' ').trim();
-    if (extractedText.length === 0) {
-      status.textContent = 'لا يوجد نص في الملف (PDF مصور يحتاج OCR)';
+    extractedText = extractedText.replace(/[ \t]+/g, ' ').trim();
+    if (extractedText.length < 5) {
+      status.textContent = 'لم يُستخرج نص. جرّب صورة أوضح.';
       return;
     }
 
     chunks = splitIntoChunks(extractedText, 200);
     currentChunk = 0;
     textDiv.textContent = chunks[0];
-    status.textContent = `تم استخراج ${chunks.length} مقطع - جاهز للقراءة`;
+    status.textContent = `✅ تم استخراج ${chunks.length} مقطع`;
+    progress.textContent = '';
     playBtn.disabled = false;
     stopBtn.disabled = true;
     pauseBtn.disabled = true;
   } catch (err) {
     status.textContent = 'خطأ: ' + err.message;
+    progress.textContent = '';
   }
 });
 
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = src;
-    s.onload = resolve;
-    s.onerror = reject;
-    document.head.appendChild(s);
+async function pdfPageToImage(pdf, pageNum) {
+  const page = await pdf.getPage(pageNum);
+  const viewport = page.getViewport({ scale: 2 });
+  const canvas = document.createElement('canvas');
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  const ctx = canvas.getContext('2d');
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  return new Promise(resolve => {
+    canvas.toBlob(blob => resolve(blob), 'image/png');
   });
+}
+
+async function ocrImage(fileOrBlob) {
+  status.textContent = 'جارٍ OCR... (أول مرة قد يستغرق دقيقة)';
+  const w = await getOcrWorker();
+  const result = await w.recognize(fileOrBlob);
+  return result.data.text;
 }
 
 function splitIntoChunks(text, maxLen) {
@@ -227,9 +242,7 @@ function splitIntoChunks(text, maxLen) {
   return result.length ? result : [text];
 }
 
-speed.addEventListener('input', () => {
-  speedVal.textContent = speed.value;
-});
+speed.addEventListener('input', () => { speedVal.textContent = speed.value; });
 
 voiceMale.addEventListener('click', () => {
   selectedGender = 'male';
@@ -254,10 +267,7 @@ function pickVoice() {
 }
 
 function speakChunk(index) {
-  if (index >= chunks.length) {
-    stop();
-    return;
-  }
+  if (index >= chunks.length) { stop(); return; }
   currentChunk = index;
   textDiv.textContent = chunks[index];
   textDiv.scrollTop = 0;
@@ -268,16 +278,8 @@ function speakChunk(index) {
   utter.lang = voice?.lang || 'ar-SA';
   utter.rate = parseFloat(speed.value);
 
-  utter.onend = () => {
-    if (isPlaying && !isPaused) {
-      speakChunk(index + 1);
-    }
-  };
-  utter.onerror = (e) => {
-    if (e.error !== 'interrupted') {
-      status.textContent = 'خطأ في النطق: ' + e.error;
-    }
-  };
+  utter.onend = () => { if (isPlaying && !isPaused) speakChunk(index + 1); };
+  utter.onerror = (e) => { if (e.error !== 'interrupted') status.textContent = 'خطأ نطق: ' + e.error; };
   speechSynthesis.speak(utter);
 }
 
