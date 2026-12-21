@@ -133,12 +133,7 @@ let currentChunk = 0;
 let isPlaying = false;
 let isPaused = false;
 let selectedGender = 'male';
-let voices = [];
 let worker = null;
-
-function loadVoices() { voices = speechSynthesis.getVoices(); }
-speechSynthesis.onvoiceschanged = loadVoices;
-loadVoices();
 
 async function getOcrWorker() {
   if (!worker) {
@@ -209,7 +204,7 @@ fileInput.addEventListener('change', async (e) => {
 
 async function pdfPageToImage(pdf, pageNum) {
   const page = await pdf.getPage(pageNum);
-  const viewport = page.getViewport({ scale: 2 });
+  const viewport = page.getViewport({ scale: 1 });
   const canvas = document.createElement('canvas');
   canvas.width = viewport.width;
   canvas.height = viewport.height;
@@ -255,17 +250,6 @@ voiceFemale.addEventListener('click', () => {
   voiceMale.style.background = '#475569';
 });
 
-function pickVoice() {
-  if (!voices.length) return null;
-  const arabic = voices.filter(v => v.lang.startsWith('ar'));
-  if (arabic.length === 0) return voices[0];
-  const female = arabic.find(v => /female|نساء|هند|سلمى|ليلى/i.test(v.name));
-  const male = arabic.find(v => /male|رجل|شبيه|ماجد/i.test(v.name));
-  if (selectedGender === 'female' && female) return female;
-  if (selectedGender === 'male' && male) return male;
-  return arabic[0];
-}
-
 function speakChunk(index) {
   if (index >= chunks.length) { stop(); return; }
   currentChunk = index;
@@ -273,13 +257,17 @@ function speakChunk(index) {
   textDiv.scrollTop = 0;
 
   const utter = new SpeechSynthesisUtterance(chunks[index]);
-  const voice = pickVoice();
-  if (voice) utter.voice = voice;
-  utter.lang = voice?.lang || 'ar-SA';
+  utter.lang = 'ar-SA';
   utter.rate = parseFloat(speed.value);
+  utter.volume = 1.0;
+  // لا نمرر utter.voice — هذا يحل مشكلة synthesis-failed على Chrome أندرويد
 
   utter.onend = () => { if (isPlaying && !isPaused) speakChunk(index + 1); };
-  utter.onerror = (e) => { if (e.error !== 'interrupted') status.textContent = 'خطأ نطق: ' + e.error; };
+  utter.onerror = (e) => {
+    if (e.error !== 'interrupted') {
+      status.textContent = 'خطأ نطق: ' + e.error;
+    }
+  };
   speechSynthesis.speak(utter);
 }
 
