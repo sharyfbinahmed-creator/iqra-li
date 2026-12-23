@@ -295,6 +295,7 @@
     <div id="progress"></div>
     <div class="row" style="margin-top:8px">
       <button id="cancelBtn" style="display:none; background: var(--danger);">⏹ إيقاف المعالجة</button>
+      <button id="resumeBtn" style="display:none;">▶ إكمال المعالجة</button>
     </div>
     <div id="activeBookBadge" class="active-book-badge"></div>
   </div>
@@ -365,6 +366,7 @@ const themeBtn = document.getElementById('themeBtn');
 const libraryList = document.getElementById('libraryList');
 const activeBookBadge = document.getElementById('activeBookBadge');
 const cancelBtn = document.getElementById('cancelBtn');
+const resumeBtn = document.getElementById('resumeBtn');
 
 let pages = [];
 let currentPage = 0;
@@ -375,6 +377,13 @@ let worker = null;
 let currentBookId = null;
 let currentBookName = '';
 let cancelProcessing = false;
+
+// حفظ حالة المعالجة للاستئناف
+let savedFile = null;
+let savedFileType = null;
+let lastProcessedPage = 0;
+let savedPages = [];
+let canResume = false;
 
 let db = null;
 function openDB() {
@@ -607,7 +616,16 @@ cancelBtn.addEventListener('click', () => {
   status.textContent = '⏹ جارٍ إيقاف المعالجة... سيتم حفظ الصفحات الجاهزة';
 });
 
-fileInput.addEventListener('change', async (e) => {
+resumeBtn.addEventListener('click', async () => {
+  if (!savedFile) {
+    status.textContent = 'لا يوجد ملف للاستئناف';
+    return;
+  }
+  resumeBtn.style.display = 'none';
+  cancelBtn.style.display = 'block';
+  cancelProcessing = false;
+  await continueProcessing();
+});fileInput.addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   status.textContent = 'جارٍ المعالجة...';
@@ -615,7 +633,13 @@ fileInput.addEventListener('change', async (e) => {
   textDiv.textContent = '...';
   pages = []; currentPage = 0; currentLine = 0;
   cancelProcessing = false;
+  canResume = false;
+  savedFile = file;
+  savedFileType = file.type || '';
+  lastProcessedPage = 0;
+  savedPages = [];
   cancelBtn.style.display = 'block';
+  resumeBtn.style.display = 'none';
 
   const ext = file.name.split('.').pop().toLowerCase();
 
@@ -624,12 +648,15 @@ fileInput.addEventListener('change', async (e) => {
       pages = splitIntoPages(await file.text());
     } else if (file.type.startsWith('image/')) {
       pages = [(await ocrImage(file)).trim()];
+      lastProcessedPage = 1;
     } else if (ext === 'pdf') {
       const arrayBuffer = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
       for (let i = 1; i <= pdf.numPages; i++) {
         if (cancelProcessing || document.hidden) {
           cancelProcessing = true;
+          lastProcessedPage = i - 1;
+          canResume = lastProcessedPage > 0;
           break;
         }
         status.textContent = `قراءة صفحة ${i} من ${pdf.numPages}...`;
@@ -641,11 +668,14 @@ fileInput.addEventListener('change', async (e) => {
           const imgBlob = await pdfPageToImage(pdf, i);
           if (cancelProcessing || document.hidden) {
             cancelProcessing = true;
+            lastProcessedPage = i - 1;
+            canResume = lastProcessedPage > 0;
             break;
           }
           pageText = (await ocrImage(imgBlob)).trim();
         }
-        if (pageText.length > 0) pages.push(pageText);
+        if (pageText.length > 0) savedPages.push(pageText);
+        lastProcessedPage = i;
       }
     } else {
       status.textContent = 'صيغة غير مدعومة';
@@ -653,13 +683,19 @@ fileInput.addEventListener('change', async (e) => {
       return;
     }
 
-    pages = pages
+    pages = pages.concat(savedPages)
       .map(p => removeLinks(p))
       .map(p => removeSymbols(p))
       .map(p => fixArabicPronunciation(p))
       .filter(p => p.length > 0);
 
     cancelBtn.style.display = 'none';
+
+    if (cancelProcessing && canResume) {
+      status.textContent = `⏹ تم الإيقاف عند الصفحة ${lastProcessedPage} — اضغط «إكمال المعالجة» للاستئناف`;
+      resumeBtn.style.display = 'block';
+      return;
+    }
 
     if (pages.length === 0) {
       status.textContent = cancelProcessing ? '⏹ تم إيقاف المعالجة — لم تُستخرج صفحات بعد' : 'لم يُستخرج نص';
@@ -712,6 +748,92 @@ fileInput.addEventListener('change', async (e) => {
     status.textContent = 'خطأ: ' + err.message;
   }
 });
+
+async function continueProcessing() {
+  if (!savedFile) return;
+  const ext = savedFile.name.split('.').pop().toLowerCase();
+  const arrayBuffer = await savedFile.arrayBuffer();
+
+  if (ext === 'pdf') {
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    for (let i = lastProcessedPage + 1; i <= pdf.numPages; i++) {
+      if (cancelProcessing || document.hidden) {
+        cancelProcessing = true;
+        lastProcessedPage = i - 1;
+        canResume = lastProcessedPage > 0;
+        break;
+      }
+      status.textContent = `قراءة صفحة ${i} من ${pdf.numPages}...`;
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      let pageText = content.items.map(item => item.str).join(' ').trim();
+      if (pageText.length < 10) {
+        progress.textContent = `صفحة ${i} مصورة — جارٍ OCR...`;
+        const imgBlob = await pdfPageToImage(pdf, i);
+        if (cancelProcessing || document.hidden) {
+          cancelProcessing = true;
+          lastProcessedPage = i - 1;
+          canResume = lastProcessedPage > 0;
+          break;
+        }
+        pageText = (await ocrImage(imgBlob)).trim();
+      }
+      if (pageText.length > 0) savedPages.push(pageText);
+      lastProcessedPage = i;
+    }
+  }
+
+  cancelBtn.style.display = 'none';
+
+  pages = savedPages
+    .map(p => removeLinks(p))
+    .map(p => removeSymbols(p))
+    .map(p => fixArabicPronunciation(p))
+    .filter(p => p.length > 0);
+
+  if (cancelProcessing && canResume) {
+    status.textContent = `⏹ تم الإيقاف عند الصفحة ${lastProcessedPage} — اضغط «إكمال المعالجة» للاستئناف`;
+    resumeBtn.style.display = 'block';
+    return;
+  }
+
+  if (pages.length === 0) {
+    status.textContent = 'لم يُستخرج نص';
+    return;
+  }
+
+  const existingBooks = await getAllBooks();
+  const existing = existingBooks.find(b => b.name === savedFile.name);
+
+  if (existing) {
+    currentBookId = existing.id;
+    currentBookName = existing.name;
+    existing.pages = pages;
+    existing.lastRead = Date.now();
+    await saveBookToDB(existing);
+  } else {
+    currentBookId = 'book_' + Date.now();
+    currentBookName = savedFile.name;
+    const book = {
+      id: currentBookId,
+      name: currentBookName,
+      pages: pages,
+      lastPage: 0,
+      lastLine: 0,
+      lastRead: Date.now()
+    };
+    await saveBookToDB(book);
+  }
+
+  await renderLibrary();
+  currentPage = 0;
+  currentLine = 0;
+  showPage(0);
+  activeBookBadge.textContent = `📖 يقرأ الآن: ${currentBookName}`;
+  status.textContent = `✅ تم استخراج ${pages.length} صفحة — محفوظ في المكتبة`;
+  progress.textContent = '';
+  playBtn.disabled = false;
+}
 
 function splitIntoPages(text) {
   const clean = text.replace(/[ \t]+/g, ' ').trim();
@@ -883,7 +1005,7 @@ stopBtn.addEventListener('click', stop);
 function stop() {
   speechSynthesis.cancel();
   isPlaying = false;
-    playBtn.disabled = false;
+  playBtn.disabled = false;
   playBtn.textContent = '▶ اقرأ';
   stopBtn.disabled = true;
   status.textContent = 'متوقف — سيستأنف من نفس الموضع';
