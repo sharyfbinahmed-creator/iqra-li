@@ -293,6 +293,9 @@
     <input type="file" id="fileInput" accept=".txt,.pdf,image/*">
     <div id="status">اختر كتاباً أو صورة لبدء القراءة</div>
     <div id="progress"></div>
+    <div class="row" style="margin-top:8px">
+      <button id="cancelBtn" style="display:none; background: var(--danger);">⏹ إيقاف المعالجة</button>
+    </div>
     <div id="activeBookBadge" class="active-book-badge"></div>
   </div>
 
@@ -361,6 +364,7 @@ const applyFixBtn = document.getElementById('applyFixBtn');
 const themeBtn = document.getElementById('themeBtn');
 const libraryList = document.getElementById('libraryList');
 const activeBookBadge = document.getElementById('activeBookBadge');
+const cancelBtn = document.getElementById('cancelBtn');
 
 let pages = [];
 let currentPage = 0;
@@ -370,6 +374,7 @@ let isPlaying = false;
 let worker = null;
 let currentBookId = null;
 let currentBookName = '';
+let cancelProcessing = false;
 
 // ===== IndexedDB =====
 let db = null;
@@ -497,7 +502,6 @@ async function saveCurrentBook() {
 }
 
 function saveState() { saveCurrentBook(); }
-function loadState() {}
 
 // ===== التنظيف =====
 function removeLinks(text) {
@@ -601,6 +605,11 @@ async function getOcrWorker() {
   return worker;
 }
 
+cancelBtn.addEventListener('click', () => {
+  cancelProcessing = true;
+  status.textContent = '⏹ جارٍ إيقاف المعالجة... سيتم حفظ الصفحات الجاهزة';
+});
+
 fileInput.addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -608,6 +617,8 @@ fileInput.addEventListener('change', async (e) => {
   progress.textContent = '';
   textDiv.textContent = '...';
   pages = []; currentPage = 0; currentLine = 0;
+  cancelProcessing = false;
+  cancelBtn.style.display = 'block';
 
   const ext = file.name.split('.').pop().toLowerCase();
 
@@ -620,6 +631,10 @@ fileInput.addEventListener('change', async (e) => {
       const arrayBuffer = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
       for (let i = 1; i <= pdf.numPages; i++) {
+        if (cancelProcessing || document.hidden) {
+          cancelProcessing = true;
+          break;
+        }
         status.textContent = `قراءة صفحة ${i} من ${pdf.numPages}...`;
         const page = await pdf.getPage(i);
         const content = await page.getTextContent();
@@ -627,12 +642,18 @@ fileInput.addEventListener('change', async (e) => {
         if (pageText.length < 10) {
           progress.textContent = `صفحة ${i} مصورة — جارٍ OCR محسّن...`;
           const imgBlob = await pdfPageToImage(pdf, i);
+          if (cancelProcessing || document.hidden) {
+            cancelProcessing = true;
+            break;
+          }
           pageText = (await ocrImage(imgBlob)).trim();
         }
         if (pageText.length > 0) pages.push(pageText);
       }
     } else {
-      status.textContent = 'صيغة غير مدعومة'; return;
+      status.textContent = 'صيغة غير مدعومة';
+      cancelBtn.style.display = 'none';
+      return;
     }
 
     pages = pages
@@ -641,30 +662,59 @@ fileInput.addEventListener('change', async (e) => {
       .map(p => fixArabicPronunciation(p))
       .filter(p => p.length > 0);
 
+    cancelBtn.style.display = 'none';
+
     if (pages.length === 0) {
-      status.textContent = 'لم يُستخرج نص'; return;
+      status.textContent = cancelProcessing ? '⏹ تم إيقاف المعالجة — لم تُستخرج صفحات بعد' : 'لم يُستخرج نص';
+      return;
     }
 
-    currentBookId = 'book_' + Date.now();
-    currentBookName = file.name;
-    const book = {
-      id: currentBookId,
-      name: currentBookName,
-      pages: pages,
-      lastPage: 0,
-      lastLine: 0,
-      lastRead: Date.now()
-    };
-    await saveBookToDB(book);
-    renderLibrary();
+    // ===== الخيار 2: استئناف بدون استبدال الصفحات =====
+    const existingBooks = await getAllBooks();
+    const existing = existingBooks.find(b => b.name === file.name);
 
-    currentPage = 0; currentLine = 0;
-    showPage(0);
+    let resumePage = 0;
+    let resumeLine = 0;
+
+    if (existing) {
+      // كتاب موجود — لا نستبدل الصفحات
+      currentBookId = existing.id;
+      currentBookName = existing.name;
+      pages = existing.pages; // ← نستخدم الصفحات القديمة
+      resumePage = existing.lastPage || 0;
+      resumeLine = existing.lastLine || 0;
+      existing.lastRead = Date.now();
+      await saveBookToDB(existing);
+    } else {
+      // كتاب جديد
+      currentBookId = 'book_' + Date.now();
+      currentBookName = file.name;
+      const book = {
+        id: currentBookId,
+        name: currentBookName,
+        pages: pages,
+        lastPage: 0,
+        lastLine: 0,
+        lastRead: Date.now()
+      };
+      await saveBookToDB(book);
+    }
+
+    await renderLibrary();
+
+    currentPage = resumePage;
+    currentLine = resumeLine;
+    if (currentPage >= pages.length) currentPage = 0;
+
+    showPage(currentPage);
     activeBookBadge.textContent = `📖 يقرأ الآن: ${currentBookName}`;
-    status.textContent = `✅ تم استخراج ${pages.length} صفحة — محفوظ في المكتبة`;
+    status.textContent = existing
+      ? `⏯ استئناف من الصفحة ${currentPage + 1} (كتاب موجود — لم تُستبدل الصفحات)`
+      : `✅ تم استخراج ${pages.length} صفحة — محفوظ في المكتبة`;
     progress.textContent = '';
     playBtn.disabled = false;
   } catch (err) {
+    cancelBtn.style.display = 'none';
     status.textContent = 'خطأ: ' + err.message;
   }
 });
@@ -682,7 +732,6 @@ function splitIntoPages(text) {
   return result.length ? result : [clean];
 }
 
-// ===== الحل السريع: تحسين الصورة قبل OCR =====
 async function pdfPageToImage(pdf, pageNum) {
   const page = await pdf.getPage(pageNum);
   const viewport = page.getViewport({ scale: 2 });
@@ -692,7 +741,6 @@ async function pdfPageToImage(pdf, pageNum) {
   const ctx = canvas.getContext('2d');
   await page.render({ canvasContext: ctx, viewport }).promise;
 
-  // تحسين الصورة: grayscale + تباين
   const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const data = imgData.data;
   for (let i = 0; i < data.length; i += 4) {
@@ -817,70 +865,4 @@ function nextLineAuto() {
     speakLine(0);
   } else {
     stop();
-    status.textContent = '✅ انتهى الكتاب';
-  }
-}
-
-playBtn.addEventListener('click', () => {
-  if (pages.length === 0) return;
-  if (!pageLines || pageLines.length === 0) {
-    pageLines = splitPageToLines(pages[currentPage] || '');
-  }
-  if (currentLine < 0 || currentLine >= pageLines.length) {
-    currentLine = 0;
-  }
-  isPlaying = true;
-  playBtn.disabled = true;
-  stopBtn.disabled = false;
-  speechSynthesis.cancel();
-  speakLine(currentLine);
-});
-
-stopBtn.addEventListener('click', stop);
-
-function stop() {
-  speechSynthesis.cancel();
-  isPlaying = false;
-  playBtn.disabled = false;
-  playBtn.textContent = '▶ اقرأ';
-  stopBtn.disabled = true;
-  status.textContent = 'متوقف — سيستأنف من نفس الموضع';
-  saveState();
-}
-
-function applyTheme(theme) {
-  if (theme === 'dark') {
-    document.documentElement.setAttribute('data-theme', 'dark');
-    themeBtn.textContent = '☀️';
-  } else {
-    document.documentElement.removeAttribute('data-theme');
-    themeBtn.textContent = '🌙';
-  }
-  localStorage.setItem('iqra_theme', theme);
-}
-function toggleTheme() {
-  const cur = localStorage.getItem('iqra_theme') || 'light';
-  applyTheme(cur === 'dark' ? 'light' : 'dark');
-}
-themeBtn.addEventListener('click', toggleTheme);
-applyTheme(localStorage.getItem('iqra_theme') || 'light');
-
-window.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    saveState();
-    if (isPlaying) {
-      speechSynthesis.cancel();
-      isPlaying = false;
-    }
-  }
-});
-
-window.addEventListener('beforeunload', saveState);
-
-window.addEventListener('load', async () => {
-  await openDB();
-  await renderLibrary();
-});
-</script>
-</body>
-</html>
+    status.textContent = '✅
