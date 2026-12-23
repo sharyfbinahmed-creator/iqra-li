@@ -164,6 +164,54 @@ function removeSymbols(text) {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+// تحويل الأرقام إلى كلمات عربية
+function numberToArabicWords(n) {
+  const ones = ['', 'واحد', 'اثنان', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة'];
+  const tens = ['', 'عشرة', 'عشرون', 'ثلاثون', 'أربعون', 'خمسون', 'ستون', 'سبعون', 'ثمانون', 'تسعون'];
+  const teens = ['عشرة', 'أحد عشر', 'اثنا عشر', 'ثلاثة عشر', 'أربعة عشر', 'خمسة عشر', 'ستة عشر', 'سبعة عشر', 'ثمانية عشر', 'تسعة عشر'];
+  if (n === 0) return 'صفر';
+  let result = '';
+  if (n >= 1000) {
+    const thousands = Math.floor(n / 1000);
+    result += (thousands === 1 ? 'ألف' : thousands === 2 ? 'ألفان' : thousands <= 10 ? ones[thousands] + ' آلاف' : numberToArabicWords(thousands) + ' ألف') + ' ';
+    n %= 1000;
+  }
+  if (n >= 100) {
+    const hundreds = Math.floor(n / 100);
+    const hundredsWords = ['', 'مئة', 'مئتان', 'ثلاثمئة', 'أربعمئة', 'خمسمئة', 'ستمئة', 'سبعمئة', 'ثمانمئة', 'تسعمئة'];
+    result += hundredsWords[hundreds] + ' ';
+    n %= 100;
+  }
+  if (n >= 20) {
+    const t = Math.floor(n / 10);
+    const o = n % 10;
+    result += (o > 0 ? ones[o] + ' و' + tens[t] : tens[t]);
+  } else if (n >= 10) {
+    result += teens[n - 10];
+  } else if (n > 0) {
+    result += ones[n];
+  }
+  return result.trim();
+}
+
+// إصلاح التواريخ الهجرية
+function fixHijriDates(text) {
+  const arabicDigits = '٠١٢٣٤٥٦٧٨٩';
+  const englishDigits = '0123456789';
+  let converted = text.replace(/[٠-٩]/g, d => englishDigits[arabicDigits.indexOf(d)]);
+
+  // سنة هجرية متبوعة بـ هـ أو ه
+  converted = converted.replace(/(\d{2,4})\s*هـ?(?=\s|$|،|\.|\)|؛)/g, (match, year) => {
+    const num = parseInt(year, 10);
+    return numberToArabicWords(num) + ' هجري';
+  });
+
+  // صيغة "ت 575" (توفي سنة)
+  converted = converted.replace(/ت\s+(\d{2,4})\b/g, 'توفي سنة $1');
+
+  return converted;
+}
+
 const defaultCorrections = {
   'الله': 'اللَّه', 'الرحمن': 'الرَّحْمَن', 'الرحيم': 'الرَّحِيم',
   'الزمر': 'الزُّمَر', 'يوسف': 'يُوسُف', 'إبراهيم': 'إِبْرَاهِيم',
@@ -361,6 +409,7 @@ function speakLine(index) {
 
   const text = pageLines[index] || '';
   let cleanText = removeSymbols(removeLinks(text));
+  cleanText = fixHijriDates(cleanText);
   if (!cleanText) { nextLineAuto(); return; }
 
   const utter = new SpeechSynthesisUtterance(cleanText);
