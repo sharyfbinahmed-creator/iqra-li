@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>اقرأ لي</title>
-<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&family=Amiri:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <style>
@@ -44,7 +44,7 @@
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    font-family: 'Tajawal', 'Segoe UI', Tahoma, sans-serif;
+    font-family: 'Amiri', serif;
     background: var(--bg);
     color: var(--text);
     min-height: 100vh;
@@ -62,9 +62,9 @@
     padding: 0 4px;
   }
   h1 {
-    font-family: 'Amiri', 'Tajawal', serif;
+    font-family: 'Amiri', serif;
     color: var(--accent);
-    font-size: 2rem;
+    font-size: 2.2rem;
     text-align: center;
     flex: 1;
     position: relative;
@@ -114,9 +114,9 @@
     border: none;
     border-radius: 10px;
     padding: 13px 16px;
-    font-size: 1rem;
-    font-family: inherit;
-    font-weight: 500;
+    font-size: 1.05rem;
+    font-family: 'Amiri', serif;
+    font-weight: 700;
     cursor: pointer;
     width: 100%;
     margin-bottom: 8px;
@@ -134,7 +134,7 @@
     border-radius: 10px;
     margin-bottom: 8px;
     font-size: 1rem;
-    font-family: inherit;
+    font-family: 'Amiri', serif;
   }
   input[type="range"] {
     width: 100%;
@@ -145,26 +145,26 @@
     display: block;
     margin-bottom: 6px;
     color: var(--text-muted);
-    font-size: 0.95rem;
-    font-weight: 500;
+    font-size: 1rem;
+    font-weight: 700;
   }
   #status {
     text-align: center;
     color: var(--text-muted);
-    font-size: 0.9rem;
+    font-size: 0.95rem;
     margin-bottom: 8px;
   }
   #progress {
     text-align: center;
     color: var(--accent);
-    font-size: 0.85rem;
+    font-size: 0.9rem;
     margin-bottom: 4px;
-    font-weight: 500;
+    font-weight: 700;
   }
   #pageInfo {
     text-align: center;
     color: var(--accent);
-    font-size: 1rem;
+    font-size: 1.05rem;
     margin-bottom: 10px;
     font-weight: 700;
   }
@@ -174,10 +174,11 @@
     border-radius: 12px;
     max-height: 45vh;
     overflow-y: auto;
-    line-height: 2;
-    font-size: 1.05rem;
+    line-height: 2.2;
+    font-size: 1.15rem;
     color: var(--text);
     border: 1px solid var(--border);
+    font-family: 'Amiri', serif;
   }
   .line {
     padding: 8px 10px;
@@ -202,10 +203,11 @@
   .info {
     text-align: center;
     color: var(--text-muted);
-    font-size: 0.85rem;
+    font-size: 0.9rem;
     margin-top: 12px;
     padding: 12px;
     line-height: 1.8;
+    font-family: 'Amiri', serif;
   }
   .info::before { content: '✦ '; color: var(--gold); }
   .info::after { content: ' ✦'; color: var(--gold); }
@@ -217,8 +219,8 @@
     background: var(--input-bg);
     color: var(--text);
     border: 1px solid var(--border);
-    font-size: 0.9rem;
-    font-family: inherit;
+    font-size: 0.95rem;
+    font-family: 'Amiri', serif;
     resize: vertical;
   }
   .voice-btn.active-voice {
@@ -310,7 +312,6 @@ let pageLines = [];
 let isPlaying = false;
 let worker = null;
 
-// --- الوضع الليلي/النهاري ---
 function applyTheme(theme) {
   if (theme === 'dark') {
     document.documentElement.setAttribute('data-theme', 'dark');
@@ -328,7 +329,6 @@ function toggleTheme() {
 themeBtn.addEventListener('click', toggleTheme);
 applyTheme(localStorage.getItem('iqra_theme') || 'light');
 
-// --- حفظ واسترجاع ---
 function saveState() {
   try {
     localStorage.setItem('iqra_page', String(currentPage));
