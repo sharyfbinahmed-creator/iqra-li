@@ -78,11 +78,8 @@
 
   <div class="card">
     <div class="row">
-      <button id="playBtn" disabled>▶ اقرأ الصفحة</button>
-      <button id="pauseBtn" disabled>⏸ إيقاف مؤقت</button>
-    </div>
-    <div class="row" style="margin-top:8px">
-      <button id="stopBtn" disabled>⏹ إيقاف</button>
+      <button id="playBtn" disabled>▶ اقرأ</button>
+      <button id="stopBtn" disabled>⏹ إيقاف القراءة</button>
     </div>
   </div>
 
@@ -111,7 +108,6 @@ const status = document.getElementById('status');
 const progress = document.getElementById('progress');
 const textDiv = document.getElementById('text');
 const playBtn = document.getElementById('playBtn');
-const pauseBtn = document.getElementById('pauseBtn');
 const stopBtn = document.getElementById('stopBtn');
 const prevBtn = document.getElementById('prevBtn');
 const nextBtn = document.getElementById('nextBtn');
@@ -128,7 +124,6 @@ let currentPage = 0;
 let currentLine = 0;
 let pageLines = [];
 let isPlaying = false;
-let isPaused = false;
 let worker = null;
 
 function saveState() {
@@ -150,7 +145,7 @@ function loadState() {
       if (pages.length > 0) {
         showPage(currentPage);
         playBtn.disabled = false;
-        status.textContent = `⏯ استئناف من الصفحة ${currentPage + 1} — اضغط تشغيل`;
+        status.textContent = `⏯ استئناف من الصفحة ${currentPage + 1} — اضغط اقرأ`;
       }
     }
   } catch (e) {}
@@ -361,9 +356,7 @@ function speakLine(index) {
 
   speechSynthesis.cancel();
   isPlaying = true;
-  isPaused = false;
   playBtn.disabled = true;
-  pauseBtn.disabled = false;
   stopBtn.disabled = false;
 
   const text = pageLines[index] || '';
@@ -376,7 +369,7 @@ function speakLine(index) {
   utter.volume = 1.0;
 
   utter.onend = () => {
-    if (isPlaying && !isPaused) nextLineAuto();
+    if (isPlaying) nextLineAuto();
   };
   utter.onerror = (e) => {
     if (e.error !== 'interrupted') status.textContent = 'خطأ نطق: ' + e.error;
@@ -405,14 +398,6 @@ function nextLineAuto() {
 playBtn.addEventListener('click', () => {
   if (pages.length === 0) return;
 
-  if (isPaused) {
-    speechSynthesis.resume();
-    isPaused = false;
-    playBtn.disabled = true;
-    pauseBtn.disabled = false;
-    return;
-  }
-
   if (!pageLines || pageLines.length === 0) {
     pageLines = splitPageToLines(pages[currentPage] || '');
   }
@@ -421,21 +406,11 @@ playBtn.addEventListener('click', () => {
   }
 
   isPlaying = true;
-  isPaused = false;
   playBtn.disabled = true;
-  pauseBtn.disabled = false;
   stopBtn.disabled = false;
 
   speechSynthesis.cancel();
   speakLine(currentLine);
-});
-
-pauseBtn.addEventListener('click', () => {
-  speechSynthesis.pause();
-  isPaused = true;
-  pauseBtn.disabled = true;
-  playBtn.disabled = false;
-  playBtn.textContent = '▶ متابعة';
 });
 
 stopBtn.addEventListener('click', stop);
@@ -443,10 +418,8 @@ stopBtn.addEventListener('click', stop);
 function stop() {
   speechSynthesis.cancel();
   isPlaying = false;
-  isPaused = false;
   playBtn.disabled = false;
-  playBtn.textContent = '▶ اقرأ الصفحة';
-  pauseBtn.disabled = true;
+  playBtn.textContent = '▶ اقرأ';
   stopBtn.disabled = true;
   status.textContent = 'متوقف — سيستأنف من نفس الموضع';
   saveState();
@@ -457,9 +430,9 @@ window.addEventListener('load', loadState);
 window.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     saveState();
-    if (isPlaying && !isPaused) {
-      speechSynthesis.pause();
-      isPaused = true;
+    if (isPlaying) {
+      speechSynthesis.cancel();
+      isPlaying = false;
     }
   }
 });
