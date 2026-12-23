@@ -7,6 +7,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="corrections1.js"></script>
 <style>
   :root {
     --bg: #fdf6e3;
@@ -378,7 +379,6 @@ let currentBookId = null;
 let currentBookName = '';
 let cancelProcessing = false;
 
-// حفظ حالة المعالجة للاستئناف
 let savedFile = null;
 let savedFileType = null;
 let lastProcessedPage = 0;
@@ -574,7 +574,7 @@ const defaultCorrections = {
 
 function getUserCorrections() {
   const text = pronunciationInput.value.trim();
-  const map = { ...defaultCorrections };
+  const map = { ...defaultCorrections, ...(window.AUTO_CORRECTIONS || {}) };
   if (!text) return map;
   text.split('\n').forEach(line => {
     const [word, pron] = line.split('=');
@@ -625,7 +625,9 @@ resumeBtn.addEventListener('click', async () => {
   cancelBtn.style.display = 'block';
   cancelProcessing = false;
   await continueProcessing();
-});fileInput.addEventListener('change', async (e) => {
+});
+
+fileInput.addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   status.textContent = 'جارٍ المعالجة...';
