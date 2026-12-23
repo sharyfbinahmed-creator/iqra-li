@@ -78,7 +78,7 @@
 
   <div class="card">
     <div class="row">
-      <button id="playBtn" disabled>▶ اقرأ الصفحة كلها</button>
+      <button id="playBtn" disabled>▶ اقرأ الصفحة</button>
       <button id="pauseBtn" disabled>⏸ إيقاف مؤقت</button>
     </div>
     <div class="row" style="margin-top:8px">
@@ -150,7 +150,7 @@ function loadState() {
       if (pages.length > 0) {
         showPage(currentPage);
         playBtn.disabled = false;
-        status.textContent = `⏯ استئناف من الصفحة ${currentPage + 1} — اضغط تشغيل أو اضغط على أي سطر`;
+        status.textContent = `⏯ استئناف من الصفحة ${currentPage + 1} — اضغط تشغيل`;
       }
     }
   } catch (e) {}
@@ -296,7 +296,6 @@ async function ocrImage(fileOrBlob) {
   return result.data.text;
 }
 
-// تقسيم الصفحة إلى أسطر/جمل قابلة للنقر
 function splitPageToLines(text) {
   const sentences = text.split(/(?<=[.!?؟۔])\s+|\n+/).filter(s => s.trim().length > 0);
   return sentences.length ? sentences : [text];
@@ -308,7 +307,6 @@ function showPage(index) {
   pageLines = splitPageToLines(pages[index]);
   if (currentLine >= pageLines.length) currentLine = 0;
 
-  // عرض الأسطر قابلة للنقر
   textDiv.innerHTML = '';
   pageLines.forEach((line, i) => {
     const div = document.createElement('div');
@@ -353,9 +351,20 @@ voiceFemale.addEventListener('click', () => {
 });
 
 function speakLine(index) {
+  if (!pageLines || pageLines.length === 0) {
+    pageLines = splitPageToLines(pages[currentPage] || '');
+  }
+  if (index < 0 || index >= pageLines.length) {
+    index = 0;
+    currentLine = 0;
+  }
+
   speechSynthesis.cancel();
-  isPlaying = true; isPaused = false;
-  playBtn.disabled = true; pauseBtn.disabled = false; stopBtn.disabled = false;
+  isPlaying = true;
+  isPaused = false;
+  playBtn.disabled = true;
+  pauseBtn.disabled = false;
+  stopBtn.disabled = false;
 
   const text = pageLines[index] || '';
   let cleanText = removeSymbols(removeLinks(text));
@@ -375,13 +384,13 @@ function speakLine(index) {
   speechSynthesis.speak(utter);
   status.textContent = `يقرأ الصفحة ${currentPage + 1} — سطر ${index + 1}`;
   pageInfo.textContent = `الصفحة ${currentPage + 1} من ${pages.length} — سطر ${index + 1} من ${pageLines.length}`;
+  highlightLine(index);
 }
 
 function nextLineAuto() {
   currentLine++;
   saveState();
   if (currentLine < pageLines.length) {
-    highlightLine(currentLine);
     speakLine(currentLine);
   } else if (currentPage < pages.length - 1) {
     currentLine = 0;
@@ -395,21 +404,37 @@ function nextLineAuto() {
 
 playBtn.addEventListener('click', () => {
   if (pages.length === 0) return;
+
   if (isPaused) {
     speechSynthesis.resume();
     isPaused = false;
-    playBtn.disabled = true; pauseBtn.disabled = false;
+    playBtn.disabled = true;
+    pauseBtn.disabled = false;
     return;
   }
-  isPlaying = true; isPaused = false;
-  playBtn.disabled = true; pauseBtn.disabled = false; stopBtn.disabled = false;
+
+  if (!pageLines || pageLines.length === 0) {
+    pageLines = splitPageToLines(pages[currentPage] || '');
+  }
+  if (currentLine < 0 || currentLine >= pageLines.length) {
+    currentLine = 0;
+  }
+
+  isPlaying = true;
+  isPaused = false;
+  playBtn.disabled = true;
+  pauseBtn.disabled = false;
+  stopBtn.disabled = false;
+
+  speechSynthesis.cancel();
   speakLine(currentLine);
 });
 
 pauseBtn.addEventListener('click', () => {
   speechSynthesis.pause();
   isPaused = true;
-  pauseBtn.disabled = true; playBtn.disabled = false;
+  pauseBtn.disabled = true;
+  playBtn.disabled = false;
   playBtn.textContent = '▶ متابعة';
 });
 
@@ -417,11 +442,13 @@ stopBtn.addEventListener('click', stop);
 
 function stop() {
   speechSynthesis.cancel();
-  isPlaying = false; isPaused = false;
+  isPlaying = false;
+  isPaused = false;
   playBtn.disabled = false;
-  playBtn.textContent = '▶ اقرأ الصفحة كلها';
-  pauseBtn.disabled = true; stopBtn.disabled = true;
-  status.textContent = 'متوقف';
+  playBtn.textContent = '▶ اقرأ الصفحة';
+  pauseBtn.disabled = true;
+  stopBtn.disabled = true;
+  status.textContent = 'متوقف — سيستأنف من نفس الموضع';
   saveState();
 }
 
