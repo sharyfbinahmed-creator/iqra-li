@@ -15,70 +15,32 @@
     min-height: 100vh;
     padding: 16px;
   }
-  h1 {
-    text-align: center;
-    color: #14b8a6;
-    margin-bottom: 16px;
-    font-size: 1.8rem;
-  }
-  .card {
-    background: #1e293b;
-    border-radius: 12px;
-    padding: 16px;
-    margin-bottom: 12px;
-  }
+  h1 { text-align: center; color: #14b8a6; margin-bottom: 16px; font-size: 1.8rem; }
+  .card { background: #1e293b; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
   button {
-    background: #14b8a6;
-    color: #fff;
-    border: none;
-    border-radius: 8px;
-    padding: 12px 16px;
-    font-size: 1rem;
-    cursor: pointer;
-    width: 100%;
-    margin-bottom: 8px;
+    background: #14b8a6; color: #fff; border: none; border-radius: 8px;
+    padding: 12px 16px; font-size: 1rem; cursor: pointer; width: 100%; margin-bottom: 8px;
   }
   button:disabled { background: #475569; }
   input[type="file"] {
-    display: block;
-    width: 100%;
-    padding: 12px;
-    background: #334155;
-    color: #e2e8f0;
-    border: none;
-    border-radius: 8px;
-    margin-bottom: 8px;
-    font-size: 1rem;
+    display: block; width: 100%; padding: 12px; background: #334155;
+    color: #e2e8f0; border: none; border-radius: 8px; margin-bottom: 8px; font-size: 1rem;
   }
   input[type="range"] { width: 100%; margin: 8px 0; }
   label { display: block; margin-bottom: 6px; color: #94a3b8; font-size: 0.9rem; }
   #status { text-align: center; color: #94a3b8; font-size: 0.9rem; margin-bottom: 12px; }
   #progress { text-align: center; color: #14b8a6; font-size: 0.85rem; margin-bottom: 8px; }
   #text {
-    background: #0f172a;
-    padding: 12px;
-    border-radius: 8px;
-    max-height: 40vh;
-    overflow-y: auto;
-    line-height: 1.8;
-    font-size: 1rem;
-    white-space: pre-wrap;
-    color: #cbd5e1;
+    background: #0f172a; padding: 12px; border-radius: 8px; max-height: 40vh;
+    overflow-y: auto; line-height: 1.8; font-size: 1rem; white-space: pre-wrap; color: #cbd5e1;
   }
   .row { display: flex; gap: 8px; }
   .row button { margin-bottom: 0; }
-  .info {
-    text-align: center;
-    color: #64748b;
-    font-size: 0.85rem;
-    margin-top: 12px;
-  }
-  #pageInfo {
-    text-align: center;
-    color: #14b8a6;
-    font-size: 1rem;
-    margin-bottom: 8px;
-    font-weight: bold;
+  .info { text-align: center; color: #64748b; font-size: 0.85rem; margin-top: 12px; }
+  #pageInfo { text-align: center; color: #14b8a6; font-size: 1rem; margin-bottom: 8px; font-weight: bold; }
+  textarea {
+    width: 100%; min-height: 60px; padding: 8px; border-radius: 8px;
+    background: #0f172a; color: #e2e8f0; border: 1px solid #334155; font-size: 0.9rem;
   }
 </style>
 </head>
@@ -123,6 +85,17 @@
     <div id="text">النص المستخرج سيظهر هنا...</div>
   </div>
 
+  <!-- أداة تصحيح النطق -->
+  <div class="card">
+    <label>🔧 أداة تصحيح النطق (اختياري)</label>
+    <div id="status" style="font-size:0.8rem; color:#94a3b8; margin-bottom:8px;">
+      اكتب كل كلمة بصيغة: الكلمة=النطق، سطر لكل كلمة.
+      مثال: الزمر=الزُّمَر
+    </div>
+    <textarea id="pronunciationInput" placeholder="الزمر=الزُّمَر&#10;الله=اللَّه"></textarea>
+    <button id="applyFixBtn" style="margin-top:8px;">تطبيق التصحيح على النص الحالي</button>
+  </div>
+
   <div class="info">
     يدعم: TXT • PDF نصي • PDF مصور (OCR عربي) • صور JPG/PNG
   </div>
@@ -144,14 +117,67 @@ const speed = document.getElementById('speed');
 const speedVal = document.getElementById('speedVal');
 const voiceMale = document.getElementById('voiceMale');
 const voiceFemale = document.getElementById('voiceFemale');
+const pronunciationInput = document.getElementById('pronunciationInput');
+const applyFixBtn = document.getElementById('applyFixBtn');
 
-let pages = [];        // مصفوفة الصفحات (نص كل صفحة)
-let currentPage = 0;   // الصفحة الحالية
+let pages = [];
+let currentPage = 0;
 let isPlaying = false;
 let isPaused = false;
 let selectedGender = 'male';
 let worker = null;
 
+// --- أداة تصحيح النطق ---
+const defaultCorrections = {
+  'الله': 'اللَّه',
+  'الرحمن': 'الرَّحْمَن',
+  'الرحيم': 'الرَّحِيم',
+  'الزمر': 'الزُّمَر',
+  'يوسف': 'يُوسُف',
+  'إبراهيم': 'إِبْرَاهِيم',
+  'إسماعيل': 'إِسْمَاعِيل',
+  'إسحاق': 'إِسْحَاق',
+  'يعقوب': 'يَعْقُوب',
+  'الذي': 'اللَّذِي',
+  'الذين': 'اللَّذِينَ',
+  'هذا': 'هَذَا',
+  'هذه': 'هَذِهِ',
+  'ذلك': 'ذَلِكَ',
+  'تلك': 'تِلْكَ'
+};
+
+function getUserCorrections() {
+  const text = pronunciationInput.value.trim();
+  const map = { ...defaultCorrections };
+  if (!text) return map;
+  text.split('\n').forEach(line => {
+    const [word, pron] = line.split('=');
+    if (word && pron) map[word.trim()] = pron.trim();
+  });
+  return map;
+}
+
+function fixArabicPronunciation(text) {
+  const corrections = getUserCorrections();
+  let fixed = text;
+  for (const [word, pron] of Object.entries(corrections)) {
+    const re = new RegExp(`\\b${word}\\b`, 'g');
+    fixed = fixed.replace(re, pron);
+  }
+  return fixed;
+}
+
+applyFixBtn.addEventListener('click', () => {
+  if (pages.length === 0) {
+    alert('ارفع ملفاً أولاً');
+    return;
+  }
+  pages = pages.map(p => fixArabicPronunciation(p));
+  showPage(currentPage);
+  alert('✅ تم تطبيق التصحيح على النص');
+});
+
+// --- OCR ---
 async function getOcrWorker() {
   if (!worker) {
     worker = await Tesseract.createWorker('ara');
@@ -209,6 +235,8 @@ fileInput.addEventListener('change', async (e) => {
       return;
     }
 
+    pages = pages.map(p => fixArabicPronunciation(p));
+
     currentPage = 0;
     showPage(0);
     status.textContent = `✅ تم استخراج ${pages.length} صفحة`;
@@ -221,7 +249,6 @@ fileInput.addEventListener('change', async (e) => {
 });
 
 function splitIntoPages(text) {
-  // تقسيم النص إلى صفحات (~1500 حرف لكل صفحة)
   const clean = text.replace(/[ \t]+/g, ' ').trim();
   const result = [];
   let current = '';
@@ -338,6 +365,7 @@ function stop() {
   speechSynthesis.cancel();
   isPlaying = false;
   isPaused = false;
+  currentPage = currentPage;
   playBtn.disabled = false;
   playBtn.textContent = '▶ اقرأ هذه الصفحة';
   pauseBtn.disabled = true;
