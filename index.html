@@ -376,7 +376,6 @@ let currentBookId = null;
 let currentBookName = '';
 let cancelProcessing = false;
 
-// ===== IndexedDB =====
 let db = null;
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -432,7 +431,6 @@ function getBookFromDB(id) {
   });
 }
 
-// ===== المكتبة =====
 async function renderLibrary() {
   const books = await getAllBooks();
   libraryList.innerHTML = '';
@@ -503,7 +501,6 @@ async function saveCurrentBook() {
 
 function saveState() { saveCurrentBook(); }
 
-// ===== التنظيف =====
 function removeLinks(text) {
   text = text.replace(/https?:\/\/[^\s]+/gi, '');
   text = text.replace(/www\.[^\s]+/gi, '');
@@ -669,7 +666,6 @@ fileInput.addEventListener('change', async (e) => {
       return;
     }
 
-    // ===== الخيار 2: استئناف بدون استبدال الصفحات =====
     const existingBooks = await getAllBooks();
     const existing = existingBooks.find(b => b.name === file.name);
 
@@ -677,16 +673,14 @@ fileInput.addEventListener('change', async (e) => {
     let resumeLine = 0;
 
     if (existing) {
-      // كتاب موجود — لا نستبدل الصفحات
       currentBookId = existing.id;
       currentBookName = existing.name;
-      pages = existing.pages; // ← نستخدم الصفحات القديمة
+      pages = existing.pages;
       resumePage = existing.lastPage || 0;
       resumeLine = existing.lastLine || 0;
       existing.lastRead = Date.now();
       await saveBookToDB(existing);
     } else {
-      // كتاب جديد
       currentBookId = 'book_' + Date.now();
       currentBookName = file.name;
       const book = {
@@ -865,4 +859,77 @@ function nextLineAuto() {
     speakLine(0);
   } else {
     stop();
-    status.textContent = '✅
+    status.textContent = '✅ انتهى الكتاب';
+  }
+}
+
+playBtn.addEventListener('click', () => {
+  if (pages.length === 0) return;
+  if (!pageLines || pageLines.length === 0) {
+    pageLines = splitPageToLines(pages[currentPage] || '');
+  }
+  if (currentLine < 0 || currentLine >= pageLines.length) {
+    currentLine = 0;
+  }
+  isPlaying = true;
+  playBtn.disabled = true;
+  stopBtn.disabled = false;
+  speechSynthesis.cancel();
+  speakLine(currentLine);
+});
+
+stopBtn.addEventListener('click', stop);
+
+function stop() {
+  speechSynthesis.cancel();
+  isPlaying = false;
+    playBtn.disabled = false;
+  playBtn.textContent = '▶ اقرأ';
+  stopBtn.disabled = true;
+  status.textContent = 'متوقف — سيستأنف من نفس الموضع';
+  saveState();
+}
+
+function applyTheme(theme) {
+  if (theme === 'dark') {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    themeBtn.textContent = '☀️';
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+    themeBtn.textContent = '🌙';
+  }
+  localStorage.setItem('iqra_theme', theme);
+}
+
+function toggleTheme() {
+  const cur = localStorage.getItem('iqra_theme') || 'light';
+  applyTheme(cur === 'dark' ? 'light' : 'dark');
+}
+
+themeBtn.addEventListener('click', toggleTheme);
+applyTheme(localStorage.getItem('iqra_theme') || 'light');
+
+window.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    cancelProcessing = true;
+    cancelBtn.style.display = 'none';
+    if (isPlaying) {
+      speechSynthesis.cancel();
+      isPlaying = false;
+    }
+    saveState();
+  }
+});
+
+window.addEventListener('beforeunload', () => {
+  cancelProcessing = true;
+  saveState();
+});
+
+window.addEventListener('load', async () => {
+  await openDB();
+  await renderLibrary();
+});
+</script>
+</body>
+</html>
