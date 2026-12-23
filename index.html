@@ -10,10 +10,7 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
-    background: #0f172a;
-    color: #e2e8f0;
-    min-height: 100vh;
-    padding: 16px;
+    background: #0f172a; color: #e2e8f0; min-height: 100vh; padding: 16px;
   }
   h1 { text-align: center; color: #14b8a6; margin-bottom: 16px; font-size: 1.8rem; }
   .card { background: #1e293b; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
@@ -31,8 +28,16 @@
   #status { text-align: center; color: #94a3b8; font-size: 0.9rem; margin-bottom: 12px; }
   #progress { text-align: center; color: #14b8a6; font-size: 0.85rem; margin-bottom: 8px; }
   #text {
-    background: #0f172a; padding: 12px; border-radius: 8px; max-height: 40vh;
-    overflow-y: auto; line-height: 1.8; font-size: 1rem; white-space: pre-wrap; color: #cbd5e1;
+    background: #0f172a; padding: 12px; border-radius: 8px; max-height: 45vh;
+    overflow-y: auto; line-height: 1.8; font-size: 1rem; color: #cbd5e1;
+  }
+  .line {
+    padding: 6px 8px; border-radius: 6px; cursor: pointer;
+    transition: background 0.15s; margin-bottom: 4px;
+  }
+  .line:hover { background: #1e293b; }
+  .line.active {
+    background: #14b8a6; color: #0f172a; font-weight: bold;
   }
   .row { display: flex; gap: 8px; }
   .row button { margin-bottom: 0; }
@@ -73,7 +78,7 @@
 
   <div class="card">
     <div class="row">
-      <button id="playBtn" disabled>▶ اقرأ هذه الصفحة</button>
+      <button id="playBtn" disabled>▶ اقرأ الصفحة كلها</button>
       <button id="pauseBtn" disabled>⏸ إيقاف مؤقت</button>
     </div>
     <div class="row" style="margin-top:8px">
@@ -89,14 +94,13 @@
     <label>🔧 أداة تصحيح النطق (اختياري)</label>
     <div style="font-size:0.8rem; color:#94a3b8; margin-bottom:8px;">
       اكتب كل كلمة بصيغة: الكلمة=النطق، سطر لكل كلمة.
-      مثال: الزمر=الزُّمَر
     </div>
     <textarea id="pronunciationInput" placeholder="الزمر=الزُّمَر&#10;الله=اللَّه"></textarea>
     <button id="applyFixBtn" style="margin-top:8px;">تطبيق التصحيح على النص الحالي</button>
   </div>
 
   <div class="info">
-    يدعم: TXT • PDF نصي • PDF مصور (OCR عربي) • صور JPG/PNG • تجاهل الروابط والرموز تلقائياً
+    اضغط على أي سطر لقراءته فوراً • يحفظ موضع القراءة تلقائياً
   </div>
 
 <script>
@@ -121,12 +125,37 @@ const applyFixBtn = document.getElementById('applyFixBtn');
 
 let pages = [];
 let currentPage = 0;
+let currentLine = 0;
+let pageLines = [];
 let isPlaying = false;
 let isPaused = false;
-let selectedGender = 'male';
 let worker = null;
 
-// --- إزالة الروابط ---
+function saveState() {
+  try {
+    localStorage.setItem('iqra_page', String(currentPage));
+    localStorage.setItem('iqra_line', String(currentLine));
+    localStorage.setItem('iqra_pages', JSON.stringify(pages));
+  } catch (e) {}
+}
+
+function loadState() {
+  try {
+    const savedPages = localStorage.getItem('iqra_pages');
+    if (savedPages) {
+      pages = JSON.parse(savedPages);
+      currentPage = parseInt(localStorage.getItem('iqra_page') || '0', 10);
+      currentLine = parseInt(localStorage.getItem('iqra_line') || '0', 10);
+      if (currentPage >= pages.length) currentPage = 0;
+      if (pages.length > 0) {
+        showPage(currentPage);
+        playBtn.disabled = false;
+        status.textContent = `⏯ استئناف من الصفحة ${currentPage + 1} — اضغط تشغيل أو اضغط على أي سطر`;
+      }
+    }
+  } catch (e) {}
+}
+
 function removeLinks(text) {
   text = text.replace(/https?:\/\/[^\s]+/gi, '');
   text = text.replace(/www\.[^\s]+/gi, '');
@@ -135,31 +164,17 @@ function removeLinks(text) {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-// --- إزالة الرموز والعلامات غير المرغوبة ---
 function removeSymbols(text) {
-  // نحذف كل الرموز غير الحرفية/الرقمية/العربية
-  // نُبقي: الحروف العربية والإنجليزية والأرقام والمسافات وعلامات الترقيم الأساسية
   text = text.replace(/[^\u0600-\u06FF\u0750-\u077Fa-zA-Z0-9\s\.\,\!\?؟،؛:]/g, ' ');
   return text.replace(/\s+/g, ' ').trim();
 }
 
-// --- تصحيح النطق ---
 const defaultCorrections = {
-  'الله': 'اللَّه',
-  'الرحمن': 'الرَّحْمَن',
-  'الرحيم': 'الرَّحِيم',
-  'الزمر': 'الزُّمَر',
-  'يوسف': 'يُوسُف',
-  'إبراهيم': 'إِبْرَاهِيم',
-  'إسماعيل': 'إِسْمَاعِيل',
-  'إسحاق': 'إِسْحَاق',
-  'يعقوب': 'يَعْقُوب',
-  'الذي': 'اللَّذِي',
-  'الذين': 'اللَّذِينَ',
-  'هذا': 'هَذَا',
-  'هذه': 'هَذِهِ',
-  'ذلك': 'ذَلِكَ',
-  'تلك': 'تِلْكَ'
+  'الله': 'اللَّه', 'الرحمن': 'الرَّحْمَن', 'الرحيم': 'الرَّحِيم',
+  'الزمر': 'الزُّمَر', 'يوسف': 'يُوسُف', 'إبراهيم': 'إِبْرَاهِيم',
+  'إسماعيل': 'إِسْمَاعِيل', 'إسحاق': 'إِسْحَاق', 'يعقوب': 'يَعْقُوب',
+  'الذي': 'اللَّذِي', 'الذين': 'اللَّذِينَ', 'هذا': 'هَذَا',
+  'هذه': 'هَذِهِ', 'ذلك': 'ذَلِكَ', 'تلك': 'تِلْكَ'
 };
 
 function getUserCorrections() {
@@ -184,20 +199,15 @@ function fixArabicPronunciation(text) {
 }
 
 applyFixBtn.addEventListener('click', () => {
-  if (pages.length === 0) {
-    alert('ارفع ملفاً أولاً');
-    return;
-  }
+  if (pages.length === 0) { alert('ارفع ملفاً أولاً'); return; }
   pages = pages.map(p => fixArabicPronunciation(p));
   showPage(currentPage);
-  alert('✅ تم تطبيق التصحيح على النص');
+  saveState();
+  alert('✅ تم تطبيق التصحيح');
 });
 
-// --- OCR ---
 async function getOcrWorker() {
-  if (!worker) {
-    worker = await Tesseract.createWorker('ara');
-  }
+  if (!worker) worker = await Tesseract.createWorker('ara');
   return worker;
 }
 
@@ -207,44 +217,34 @@ fileInput.addEventListener('change', async (e) => {
   status.textContent = 'جارٍ المعالجة...';
   progress.textContent = '';
   textDiv.textContent = '...';
-  pages = [];
-  currentPage = 0;
+  pages = []; currentPage = 0; currentLine = 0;
 
   const ext = file.name.split('.').pop().toLowerCase();
 
   try {
     if (ext === 'txt') {
-      const full = await file.text();
-      pages = splitIntoPages(full);
+      pages = splitIntoPages(await file.text());
     } else if (file.type.startsWith('image/')) {
-      const ocrText = await ocrImage(file);
-      pages = [ocrText.trim()];
+      pages = [(await ocrImage(file)).trim()];
     } else if (ext === 'pdf') {
       const arrayBuffer = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-
       for (let i = 1; i <= pdf.numPages; i++) {
         status.textContent = `قراءة صفحة ${i} من ${pdf.numPages}...`;
         const page = await pdf.getPage(i);
         const content = await page.getTextContent();
         let pageText = content.items.map(item => item.str).join(' ').trim();
-
         if (pageText.length < 10) {
           progress.textContent = `صفحة ${i} مصورة — جارٍ OCR...`;
           const imgBlob = await pdfPageToImage(pdf, i);
           pageText = (await ocrImage(imgBlob)).trim();
         }
-
-        if (pageText.length > 0) {
-          pages.push(pageText);
-        }
+        if (pageText.length > 0) pages.push(pageText);
       }
     } else {
-      status.textContent = 'صيغة غير مدعومة';
-      return;
+      status.textContent = 'صيغة غير مدعومة'; return;
     }
 
-    // تنظيف: إزالة الروابط ثم الرموز ثم تصحيح النطق
     pages = pages
       .map(p => removeLinks(p))
       .map(p => removeSymbols(p))
@@ -252,30 +252,27 @@ fileInput.addEventListener('change', async (e) => {
       .filter(p => p.length > 0);
 
     if (pages.length === 0) {
-      status.textContent = 'لم يُستخرج نص. جرّب صورة أوضح.';
-      return;
+      status.textContent = 'لم يُستخرج نص'; return;
     }
 
-    currentPage = 0;
+    currentPage = 0; currentLine = 0;
     showPage(0);
-    status.textContent = `✅ تم استخراج ${pages.length} صفحة`;
+    saveState();
+    status.textContent = `✅ تم استخراج ${pages.length} صفحة — اضغط أي سطر لقراءته`;
     progress.textContent = '';
     playBtn.disabled = false;
   } catch (err) {
     status.textContent = 'خطأ: ' + err.message;
-    progress.textContent = '';
   }
 });
 
 function splitIntoPages(text) {
   const clean = text.replace(/[ \t]+/g, ' ').trim();
-  const result = [];
-  let current = '';
+  const result = []; let current = '';
   for (let i = 0; i < clean.length; i++) {
     current += clean[i];
     if (current.length >= 1500 && /[.!?؟۔\n]/.test(clean[i])) {
-      result.push(current.trim());
-      current = '';
+      result.push(current.trim()); current = '';
     }
   }
   if (current.trim()) result.push(current.trim());
@@ -286,68 +283,83 @@ async function pdfPageToImage(pdf, pageNum) {
   const page = await pdf.getPage(pageNum);
   const viewport = page.getViewport({ scale: 1 });
   const canvas = document.createElement('canvas');
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
+  canvas.width = viewport.width; canvas.height = viewport.height;
   const ctx = canvas.getContext('2d');
   await page.render({ canvasContext: ctx, viewport }).promise;
-  return new Promise(resolve => {
-    canvas.toBlob(blob => resolve(blob), 'image/png');
-  });
+  return new Promise(resolve => { canvas.toBlob(blob => resolve(blob), 'image/png'); });
 }
 
 async function ocrImage(fileOrBlob) {
-  status.textContent = 'جارٍ OCR... (أول مرة قد يستغرق دقيقة)';
+  status.textContent = 'جارٍ OCR...';
   const w = await getOcrWorker();
   const result = await w.recognize(fileOrBlob);
   return result.data.text;
 }
 
+// تقسيم الصفحة إلى أسطر/جمل قابلة للنقر
+function splitPageToLines(text) {
+  const sentences = text.split(/(?<=[.!?؟۔])\s+|\n+/).filter(s => s.trim().length > 0);
+  return sentences.length ? sentences : [text];
+}
+
 function showPage(index) {
   if (index < 0 || index >= pages.length) return;
   currentPage = index;
-  textDiv.textContent = pages[index];
-  textDiv.scrollTop = 0;
-  pageInfo.textContent = `الصفحة ${index + 1} من ${pages.length}`;
+  pageLines = splitPageToLines(pages[index]);
+  if (currentLine >= pageLines.length) currentLine = 0;
+
+  // عرض الأسطر قابلة للنقر
+  textDiv.innerHTML = '';
+  pageLines.forEach((line, i) => {
+    const div = document.createElement('div');
+    div.className = 'line' + (i === currentLine ? ' active' : '');
+    div.textContent = line;
+    div.addEventListener('click', () => {
+      currentLine = i;
+      speakLine(i);
+      highlightLine(i);
+    });
+    textDiv.appendChild(div);
+  });
+
+  pageInfo.textContent = `الصفحة ${index + 1} من ${pages.length} — سطر ${currentLine + 1} من ${pageLines.length}`;
   prevBtn.disabled = (index === 0);
   nextBtn.disabled = (index === pages.length - 1);
+  saveState();
+}
+
+function highlightLine(idx) {
+  const lines = textDiv.querySelectorAll('.line');
+  lines.forEach((el, i) => {
+    el.classList.toggle('active', i === idx);
+  });
 }
 
 prevBtn.addEventListener('click', () => {
-  stop();
-  showPage(currentPage - 1);
+  stop(); currentLine = 0; showPage(currentPage - 1);
 });
 
 nextBtn.addEventListener('click', () => {
-  stop();
-  showPage(currentPage + 1);
+  stop(); currentLine = 0; showPage(currentPage + 1);
 });
 
 speed.addEventListener('input', () => { speedVal.textContent = speed.value; });
 
 voiceMale.addEventListener('click', () => {
-  selectedGender = 'male';
-  voiceMale.style.background = '#0d9488';
-  voiceFemale.style.background = '#475569';
+  voiceMale.style.background = '#0d9488'; voiceFemale.style.background = '#475569';
 });
 voiceFemale.addEventListener('click', () => {
-  selectedGender = 'female';
-  voiceFemale.style.background = '#0d9488';
-  voiceMale.style.background = '#475569';
+  voiceFemale.style.background = '#0d9488'; voiceMale.style.background = '#475569';
 });
 
-function speakChunk(text) {
-  let cleanText = removeLinks(text);
-  cleanText = removeSymbols(cleanText);
+function speakLine(index) {
+  speechSynthesis.cancel();
+  isPlaying = true; isPaused = false;
+  playBtn.disabled = true; pauseBtn.disabled = false; stopBtn.disabled = false;
 
-  if (!cleanText) {
-    if (currentPage < pages.length - 1) {
-      showPage(currentPage + 1);
-      speakChunk(pages[currentPage]);
-    } else {
-      stop();
-    }
-    return;
-  }
+  const text = pageLines[index] || '';
+  let cleanText = removeSymbols(removeLinks(text));
+  if (!cleanText) { nextLineAuto(); return; }
 
   const utter = new SpeechSynthesisUtterance(cleanText);
   utter.lang = 'ar-SA';
@@ -355,39 +367,49 @@ function speakChunk(text) {
   utter.volume = 1.0;
 
   utter.onend = () => {
-    if (isPlaying && !isPaused) {
-      if (currentPage < pages.length - 1) {
-        showPage(currentPage + 1);
-        speakChunk(pages[currentPage]);
-      } else {
-        stop();
-      }
-    }
+    if (isPlaying && !isPaused) nextLineAuto();
   };
   utter.onerror = (e) => {
-    if (e.error !== 'interrupted') {
-      status.textContent = 'خطأ نطق: ' + e.error;
-    }
+    if (e.error !== 'interrupted') status.textContent = 'خطأ نطق: ' + e.error;
   };
   speechSynthesis.speak(utter);
+  status.textContent = `يقرأ الصفحة ${currentPage + 1} — سطر ${index + 1}`;
+  pageInfo.textContent = `الصفحة ${currentPage + 1} من ${pages.length} — سطر ${index + 1} من ${pageLines.length}`;
+}
+
+function nextLineAuto() {
+  currentLine++;
+  saveState();
+  if (currentLine < pageLines.length) {
+    highlightLine(currentLine);
+    speakLine(currentLine);
+  } else if (currentPage < pages.length - 1) {
+    currentLine = 0;
+    showPage(currentPage + 1);
+    speakLine(0);
+  } else {
+    stop();
+    status.textContent = '✅ انتهى الكتاب';
+  }
 }
 
 playBtn.addEventListener('click', () => {
   if (pages.length === 0) return;
-  isPlaying = true;
-  isPaused = false;
-  playBtn.disabled = true;
-  pauseBtn.disabled = false;
-  stopBtn.disabled = false;
-  status.textContent = `يقرأ الصفحة ${currentPage + 1} من ${pages.length}`;
-  speakChunk(pages[currentPage]);
+  if (isPaused) {
+    speechSynthesis.resume();
+    isPaused = false;
+    playBtn.disabled = true; pauseBtn.disabled = false;
+    return;
+  }
+  isPlaying = true; isPaused = false;
+  playBtn.disabled = true; pauseBtn.disabled = false; stopBtn.disabled = false;
+  speakLine(currentLine);
 });
 
 pauseBtn.addEventListener('click', () => {
   speechSynthesis.pause();
   isPaused = true;
-  pauseBtn.disabled = true;
-  playBtn.disabled = false;
+  pauseBtn.disabled = true; playBtn.disabled = false;
   playBtn.textContent = '▶ متابعة';
 });
 
@@ -395,14 +417,27 @@ stopBtn.addEventListener('click', stop);
 
 function stop() {
   speechSynthesis.cancel();
-  isPlaying = false;
-  isPaused = false;
+  isPlaying = false; isPaused = false;
   playBtn.disabled = false;
-  playBtn.textContent = '▶ اقرأ هذه الصفحة';
-  pauseBtn.disabled = true;
-  stopBtn.disabled = true;
+  playBtn.textContent = '▶ اقرأ الصفحة كلها';
+  pauseBtn.disabled = true; stopBtn.disabled = true;
   status.textContent = 'متوقف';
+  saveState();
 }
+
+window.addEventListener('load', loadState);
+
+window.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    saveState();
+    if (isPlaying && !isPaused) {
+      speechSynthesis.pause();
+      isPaused = true;
+    }
+  }
+});
+
+window.addEventListener('beforeunload', saveState);
 </script>
 </body>
 </html>
