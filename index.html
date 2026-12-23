@@ -73,6 +73,13 @@
     font-size: 0.85rem;
     margin-top: 12px;
   }
+  #pageInfo {
+    text-align: center;
+    color: #14b8a6;
+    font-size: 1rem;
+    margin-bottom: 8px;
+    font-weight: bold;
+  }
 </style>
 </head>
 <body>
@@ -95,8 +102,16 @@
   </div>
 
   <div class="card">
+    <div id="pageInfo">الصفحة 0 من 0</div>
     <div class="row">
-      <button id="playBtn">▶ بدء القراءة</button>
+      <button id="prevBtn" disabled>◀ الصفحة السابقة</button>
+      <button id="nextBtn" disabled>الصفحة التالية ▶</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button id="playBtn" disabled>▶ اقرأ هذه الصفحة</button>
       <button id="pauseBtn" disabled>⏸ إيقاف مؤقت</button>
     </div>
     <div class="row" style="margin-top:8px">
@@ -122,14 +137,16 @@ const textDiv = document.getElementById('text');
 const playBtn = document.getElementById('playBtn');
 const pauseBtn = document.getElementById('pauseBtn');
 const stopBtn = document.getElementById('stopBtn');
+const prevBtn = document.getElementById('prevBtn');
+const nextBtn = document.getElementById('nextBtn');
+const pageInfo = document.getElementById('pageInfo');
 const speed = document.getElementById('speed');
 const speedVal = document.getElementById('speedVal');
 const voiceMale = document.getElementById('voiceMale');
 const voiceFemale = document.getElementById('voiceFemale');
 
-let extractedText = '';
-let chunks = [];
-let currentChunk = 0;
+let pages = [];        // مصفوفة الصفحات (نص كل صفحة)
+let currentPage = 0;   // الصفحة الحالية
 let isPlaying = false;
 let isPaused = false;
 let selectedGender = 'male';
@@ -148,59 +165,76 @@ fileInput.addEventListener('change', async (e) => {
   status.textContent = 'جارٍ المعالجة...';
   progress.textContent = '';
   textDiv.textContent = '...';
-  extractedText = '';
+  pages = [];
+  currentPage = 0;
 
   const ext = file.name.split('.').pop().toLowerCase();
 
   try {
     if (ext === 'txt') {
-      extractedText = await file.text();
+      const full = await file.text();
+      pages = splitIntoPages(full);
     } else if (file.type.startsWith('image/')) {
-      extractedText = await ocrImage(file);
+      const ocrText = await ocrImage(file);
+      pages = [ocrText.trim()];
     } else if (ext === 'pdf') {
       const arrayBuffer = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-      let fullText = '';
 
       for (let i = 1; i <= pdf.numPages; i++) {
         status.textContent = `قراءة صفحة ${i} من ${pdf.numPages}...`;
         const page = await pdf.getPage(i);
         const content = await page.getTextContent();
-        const pageText = content.items.map(item => item.str).join(' ').trim();
-        if (pageText.length > 10) {
-          fullText += pageText + '\n';
-        } else {
+        let pageText = content.items.map(item => item.str).join(' ').trim();
+
+        if (pageText.length < 10) {
           progress.textContent = `صفحة ${i} مصورة — جارٍ OCR...`;
           const imgBlob = await pdfPageToImage(pdf, i);
-          const ocrText = await ocrImage(imgBlob);
-          fullText += ocrText + '\n';
+          pageText = (await ocrImage(imgBlob)).trim();
+        }
+
+        if (pageText.length > 0) {
+          pages.push(pageText);
         }
       }
-      extractedText = fullText;
     } else {
       status.textContent = 'صيغة غير مدعومة';
       return;
     }
 
-    extractedText = extractedText.replace(/[ \t]+/g, ' ').trim();
-    if (extractedText.length < 5) {
+    pages = pages.map(p => p.replace(/[ \t]+/g, ' ').trim()).filter(p => p.length > 0);
+
+    if (pages.length === 0) {
       status.textContent = 'لم يُستخرج نص. جرّب صورة أوضح.';
       return;
     }
 
-    chunks = splitIntoChunks(extractedText, 200);
-    currentChunk = 0;
-    textDiv.textContent = chunks[0];
-    status.textContent = `✅ تم استخراج ${chunks.length} مقطع`;
+    currentPage = 0;
+    showPage(0);
+    status.textContent = `✅ تم استخراج ${pages.length} صفحة`;
     progress.textContent = '';
     playBtn.disabled = false;
-    stopBtn.disabled = true;
-    pauseBtn.disabled = true;
   } catch (err) {
     status.textContent = 'خطأ: ' + err.message;
     progress.textContent = '';
   }
 });
+
+function splitIntoPages(text) {
+  // تقسيم النص إلى صفحات (~1500 حرف لكل صفحة)
+  const clean = text.replace(/[ \t]+/g, ' ').trim();
+  const result = [];
+  let current = '';
+  for (let i = 0; i < clean.length; i++) {
+    current += clean[i];
+    if (current.length >= 1500 && /[.!?؟۔\n]/.test(clean[i])) {
+      result.push(current.trim());
+      current = '';
+    }
+  }
+  if (current.trim()) result.push(current.trim());
+  return result.length ? result : [clean];
+}
 
 async function pdfPageToImage(pdf, pageNum) {
   const page = await pdf.getPage(pageNum);
@@ -222,20 +256,25 @@ async function ocrImage(fileOrBlob) {
   return result.data.text;
 }
 
-function splitIntoChunks(text, maxLen) {
-  const sentences = text.split(/(?<=[.!?؟۔])\s+/);
-  const result = [];
-  let current = '';
-  for (const s of sentences) {
-    if ((current + s).length > maxLen && current) {
-      result.push(current.trim());
-      current = '';
-    }
-    current += s + ' ';
-  }
-  if (current.trim()) result.push(current.trim());
-  return result.length ? result : [text];
+function showPage(index) {
+  if (index < 0 || index >= pages.length) return;
+  currentPage = index;
+  textDiv.textContent = pages[index];
+  textDiv.scrollTop = 0;
+  pageInfo.textContent = `الصفحة ${index + 1} من ${pages.length}`;
+  prevBtn.disabled = (index === 0);
+  nextBtn.disabled = (index === pages.length - 1);
 }
+
+prevBtn.addEventListener('click', () => {
+  stop();
+  showPage(currentPage - 1);
+});
+
+nextBtn.addEventListener('click', () => {
+  stop();
+  showPage(currentPage + 1);
+});
 
 speed.addEventListener('input', () => { speedVal.textContent = speed.value; });
 
@@ -250,19 +289,22 @@ voiceFemale.addEventListener('click', () => {
   voiceMale.style.background = '#475569';
 });
 
-function speakChunk(index) {
-  if (index >= chunks.length) { stop(); return; }
-  currentChunk = index;
-  textDiv.textContent = chunks[index];
-  textDiv.scrollTop = 0;
-
-  const utter = new SpeechSynthesisUtterance(chunks[index]);
+function speakChunk(text) {
+  const utter = new SpeechSynthesisUtterance(text);
   utter.lang = 'ar-SA';
   utter.rate = parseFloat(speed.value);
   utter.volume = 1.0;
-  // لا نمرر utter.voice — هذا يحل مشكلة synthesis-failed على Chrome أندرويد
 
-  utter.onend = () => { if (isPlaying && !isPaused) speakChunk(index + 1); };
+  utter.onend = () => {
+    if (isPlaying && !isPaused) {
+      if (currentPage < pages.length - 1) {
+        showPage(currentPage + 1);
+        speakChunk(pages[currentPage]);
+      } else {
+        stop();
+      }
+    }
+  };
   utter.onerror = (e) => {
     if (e.error !== 'interrupted') {
       status.textContent = 'خطأ نطق: ' + e.error;
@@ -272,20 +314,14 @@ function speakChunk(index) {
 }
 
 playBtn.addEventListener('click', () => {
-  if (isPaused) {
-    speechSynthesis.resume();
-    isPaused = false;
-    pauseBtn.disabled = false;
-    playBtn.disabled = true;
-    return;
-  }
+  if (pages.length === 0) return;
   isPlaying = true;
   isPaused = false;
   playBtn.disabled = true;
   pauseBtn.disabled = false;
   stopBtn.disabled = false;
-  status.textContent = `يقرأ المقطع ${currentChunk + 1} من ${chunks.length}`;
-  speakChunk(currentChunk);
+  status.textContent = `يقرأ الصفحة ${currentPage + 1} من ${pages.length}`;
+  speakChunk(pages[currentPage]);
 });
 
 pauseBtn.addEventListener('click', () => {
@@ -302,9 +338,8 @@ function stop() {
   speechSynthesis.cancel();
   isPlaying = false;
   isPaused = false;
-  currentChunk = 0;
   playBtn.disabled = false;
-  playBtn.textContent = '▶ بدء القراءة';
+  playBtn.textContent = '▶ اقرأ هذه الصفحة';
   pauseBtn.disabled = true;
   stopBtn.disabled = true;
   status.textContent = 'متوقف';
