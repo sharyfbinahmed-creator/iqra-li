@@ -24,6 +24,7 @@
     --line-hover: #f0e6cc;
     --line-active: #1e6f5c;
     --line-active-text: #fffdf7;
+    --danger: #c0392b;
   }
   [data-theme="dark"] {
     --bg: #0f1a17;
@@ -41,6 +42,7 @@
     --line-hover: #253d35;
     --line-active: #2a8a72;
     --line-active-text: #0f1a17;
+    --danger: #e74c3c;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -232,6 +234,53 @@
     color: var(--text-muted);
     border: 1px solid var(--border);
   }
+  #libraryList { display: flex; flex-direction: column; gap: 8px; }
+  .book-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .book-info { flex: 1; min-width: 0; }
+  .book-title {
+    font-weight: 700;
+    font-size: 1.05rem;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .book-meta {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+  .book-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .book-actions button {
+    width: auto;
+    margin: 0;
+    padding: 8px 12px;
+    font-size: 0.9rem;
+    border-radius: 8px;
+  }
+  .btn-delete { background: var(--danger); color: #fff; }
+  .empty-library {
+    text-align: center;
+    color: var(--text-muted);
+    padding: 16px;
+    font-size: 0.95rem;
+  }
+  .active-book-badge {
+    text-align: center;
+    color: var(--gold);
+    font-size: 0.9rem;
+    margin-bottom: 8px;
+    font-weight: 700;
+  }
 </style>
 </head>
 <body>
@@ -244,6 +293,12 @@
     <input type="file" id="fileInput" accept=".txt,.pdf,image/*">
     <div id="status">اختر كتاباً أو صورة لبدء القراءة</div>
     <div id="progress"></div>
+    <div id="activeBookBadge" class="active-book-badge"></div>
+  </div>
+
+  <div class="card">
+    <label>📚 مكتبة الكتب</label>
+    <div id="libraryList"></div>
   </div>
 
   <div class="card">
@@ -304,6 +359,8 @@ const voiceFemale = document.getElementById('voiceFemale');
 const pronunciationInput = document.getElementById('pronunciationInput');
 const applyFixBtn = document.getElementById('applyFixBtn');
 const themeBtn = document.getElementById('themeBtn');
+const libraryList = document.getElementById('libraryList');
+const activeBookBadge = document.getElementById('activeBookBadge');
 
 let pages = [];
 let currentPage = 0;
@@ -311,49 +368,138 @@ let currentLine = 0;
 let pageLines = [];
 let isPlaying = false;
 let worker = null;
+let currentBookId = null;
+let currentBookName = '';
 
-function applyTheme(theme) {
-  if (theme === 'dark') {
-    document.documentElement.setAttribute('data-theme', 'dark');
-    themeBtn.textContent = '☀️';
-  } else {
-    document.documentElement.removeAttribute('data-theme');
-    themeBtn.textContent = '🌙';
-  }
-  localStorage.setItem('iqra_theme', theme);
-}
-function toggleTheme() {
-  const cur = localStorage.getItem('iqra_theme') || 'light';
-  applyTheme(cur === 'dark' ? 'light' : 'dark');
-}
-themeBtn.addEventListener('click', toggleTheme);
-applyTheme(localStorage.getItem('iqra_theme') || 'light');
-
-function saveState() {
-  try {
-    localStorage.setItem('iqra_page', String(currentPage));
-    localStorage.setItem('iqra_line', String(currentLine));
-    localStorage.setItem('iqra_pages', JSON.stringify(pages));
-  } catch (e) {}
-}
-
-function loadState() {
-  try {
-    const savedPages = localStorage.getItem('iqra_pages');
-    if (savedPages) {
-      pages = JSON.parse(savedPages);
-      currentPage = parseInt(localStorage.getItem('iqra_page') || '0', 10);
-      currentLine = parseInt(localStorage.getItem('iqra_line') || '0', 10);
-      if (currentPage >= pages.length) currentPage = 0;
-      if (pages.length > 0) {
-        showPage(currentPage);
-        playBtn.disabled = false;
-        status.textContent = `⏯ استئناف من الصفحة ${currentPage + 1} — اضغط اقرأ`;
+// ===== IndexedDB =====
+let db = null;
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('iqra_li_db', 1);
+    req.onupgradeneeded = (e) => {
+      const database = e.target.result;
+      if (!database.objectStoreNames.contains('books')) {
+        database.createObjectStore('books', { keyPath: 'id' });
       }
-    }
-  } catch (e) {}
+    };
+    req.onsuccess = (e) => { db = e.target.result; resolve(db); };
+    req.onerror = (e) => reject(e.target.error);
+  });
 }
 
+function saveBookToDB(book) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('books', 'readwrite');
+    tx.objectStore('books').put(book);
+    tx.oncomplete = resolve;
+    tx.onerror = reject;
+  });
+}
+
+function getAllBooks() {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('books', 'readonly');
+    const req = tx.objectStore('books').getAll();
+    req.onsuccess = () => {
+      const books = req.result || [];
+      books.sort((a, b) => (b.lastRead || 0) - (a.lastRead || 0));
+      resolve(books);
+    };
+    req.onerror = reject;
+  });
+}
+
+function deleteBookFromDB(id) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('books', 'readwrite');
+    tx.objectStore('books').delete(id);
+    tx.oncomplete = resolve;
+    tx.onerror = reject;
+  });
+}
+
+function getBookFromDB(id) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('books', 'readonly');
+    const req = tx.objectStore('books').get(id);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = reject;
+  });
+}
+
+// ===== المكتبة =====
+async function renderLibrary() {
+  const books = await getAllBooks();
+  libraryList.innerHTML = '';
+  if (books.length === 0) {
+    libraryList.innerHTML = '<div class="empty-library">لا توجد كتب بعد — ارفع كتاباً ليظهر هنا</div>';
+    return;
+  }
+  books.forEach(book => {
+    const div = document.createElement('div');
+    div.className = 'book-item';
+    const date = book.lastRead ? new Date(book.lastRead).toLocaleDateString('ar-SA') : '—';
+    const currentPageNum = (book.lastPage || 0) + 1;
+    div.innerHTML = `
+      <div class="book-info">
+        <div class="book-title">📖 ${book.name}</div>
+        <div class="book-meta">${book.pages.length} صفحة • آخر قراءة: صفحة ${currentPageNum} • ${date}</div>
+      </div>
+      <div class="book-actions">
+        <button class="btn-open" data-id="${book.id}">فتح</button>
+        <button class="btn-delete" data-id="${book.id}">حذف</button>
+      </div>
+    `;
+    libraryList.appendChild(div);
+  });
+
+  libraryList.querySelectorAll('.btn-open').forEach(btn => {
+    btn.addEventListener('click', () => openBook(btn.dataset.id));
+  });
+  libraryList.querySelectorAll('.btn-delete').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (confirm('حذف هذا الكتاب من المكتبة؟')) {
+        await deleteBookFromDB(btn.dataset.id);
+        if (currentBookId === btn.dataset.id) {
+          currentBookId = null;
+          currentBookName = '';
+          activeBookBadge.textContent = '';
+        }
+        renderLibrary();
+      }
+    });
+  });
+}
+
+async function openBook(id) {
+  const book = await getBookFromDB(id);
+  if (!book) return;
+  currentBookId = book.id;
+  currentBookName = book.name;
+  pages = book.pages;
+  currentPage = book.lastPage || 0;
+  currentLine = book.lastLine || 0;
+  if (currentPage >= pages.length) currentPage = 0;
+  showPage(currentPage);
+  activeBookBadge.textContent = `📖 يقرأ الآن: ${book.name}`;
+  playBtn.disabled = false;
+  status.textContent = `⏯ استئناف من الصفحة ${currentPage + 1} — اضغط اقرأ`;
+}
+
+async function saveCurrentBook() {
+  if (!currentBookId) return;
+  const book = await getBookFromDB(currentBookId);
+  if (!book) return;
+  book.lastPage = currentPage;
+  book.lastLine = currentLine;
+  book.lastRead = Date.now();
+  await saveBookToDB(book);
+}
+
+function saveState() { saveCurrentBook(); }
+function loadState() {}
+
+// ===== التنظيف =====
 function removeLinks(text) {
   text = text.replace(/https?:\/\/[^\s]+/gi, '');
   text = text.replace(/www\.[^\s]+/gi, '');
@@ -440,6 +586,11 @@ function fixArabicPronunciation(text) {
 applyFixBtn.addEventListener('click', () => {
   if (pages.length === 0) { alert('ارفع ملفاً أولاً'); return; }
   pages = pages.map(p => fixArabicPronunciation(p));
+  if (currentBookId) {
+    getBookFromDB(currentBookId).then(book => {
+      if (book) { book.pages = pages; saveBookToDB(book); }
+    });
+  }
   showPage(currentPage);
   saveState();
   alert('✅ تم تطبيق التصحيح');
@@ -474,7 +625,7 @@ fileInput.addEventListener('change', async (e) => {
         const content = await page.getTextContent();
         let pageText = content.items.map(item => item.str).join(' ').trim();
         if (pageText.length < 10) {
-          progress.textContent = `صفحة ${i} مصورة — جارٍ OCR...`;
+          progress.textContent = `صفحة ${i} مصورة — جارٍ OCR محسّن...`;
           const imgBlob = await pdfPageToImage(pdf, i);
           pageText = (await ocrImage(imgBlob)).trim();
         }
@@ -494,10 +645,23 @@ fileInput.addEventListener('change', async (e) => {
       status.textContent = 'لم يُستخرج نص'; return;
     }
 
+    currentBookId = 'book_' + Date.now();
+    currentBookName = file.name;
+    const book = {
+      id: currentBookId,
+      name: currentBookName,
+      pages: pages,
+      lastPage: 0,
+      lastLine: 0,
+      lastRead: Date.now()
+    };
+    await saveBookToDB(book);
+    renderLibrary();
+
     currentPage = 0; currentLine = 0;
     showPage(0);
-    saveState();
-    status.textContent = `✅ تم استخراج ${pages.length} صفحة`;
+    activeBookBadge.textContent = `📖 يقرأ الآن: ${currentBookName}`;
+    status.textContent = `✅ تم استخراج ${pages.length} صفحة — محفوظ في المكتبة`;
     progress.textContent = '';
     playBtn.disabled = false;
   } catch (err) {
@@ -518,14 +682,29 @@ function splitIntoPages(text) {
   return result.length ? result : [clean];
 }
 
+// ===== الحل السريع: تحسين الصورة قبل OCR =====
 async function pdfPageToImage(pdf, pageNum) {
   const page = await pdf.getPage(pageNum);
-  const viewport = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: 2 });
   const canvas = document.createElement('canvas');
-  canvas.width = viewport.width; canvas.height = viewport.height;
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
   const ctx = canvas.getContext('2d');
   await page.render({ canvasContext: ctx, viewport }).promise;
-  return new Promise(resolve => { canvas.toBlob(blob => resolve(blob), 'image/png'); });
+
+  // تحسين الصورة: grayscale + تباين
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const data = imgData.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const gray = 0.299 * data[i] + 0.587 * data[i+1] + 0.114 * data[i+2];
+    const enhanced = gray > 140 ? 255 : (gray < 100 ? 0 : (gray - 100) * 4.5);
+    data[i] = data[i+1] = data[i+2] = enhanced;
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  return new Promise(resolve => {
+    canvas.toBlob(blob => resolve(blob), 'image/png');
+  });
 }
 
 async function ocrImage(fileOrBlob) {
@@ -669,7 +848,22 @@ function stop() {
   saveState();
 }
 
-window.addEventListener('load', loadState);
+function applyTheme(theme) {
+  if (theme === 'dark') {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    themeBtn.textContent = '☀️';
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+    themeBtn.textContent = '🌙';
+  }
+  localStorage.setItem('iqra_theme', theme);
+}
+function toggleTheme() {
+  const cur = localStorage.getItem('iqra_theme') || 'light';
+  applyTheme(cur === 'dark' ? 'light' : 'dark');
+}
+themeBtn.addEventListener('click', toggleTheme);
+applyTheme(localStorage.getItem('iqra_theme') || 'light');
 
 window.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -682,6 +876,11 @@ window.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('beforeunload', saveState);
+
+window.addEventListener('load', async () => {
+  await openDB();
+  await renderLibrary();
+});
 </script>
 </body>
 </html>
