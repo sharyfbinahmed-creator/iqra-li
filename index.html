@@ -96,7 +96,7 @@
   </div>
 
   <div class="info">
-    يدعم: TXT • PDF نصي • PDF مصور (OCR عربي) • صور JPG/PNG • تجاهل الروابط تلقائياً
+    يدعم: TXT • PDF نصي • PDF مصور (OCR عربي) • صور JPG/PNG • تجاهل الروابط والرموز تلقائياً
   </div>
 
 <script>
@@ -132,6 +132,14 @@ function removeLinks(text) {
   text = text.replace(/www\.[^\s]+/gi, '');
   text = text.replace(/[^\s]+@[^\s]+\.[^\s]+/gi, '');
   text = text.replace(/\b[a-z0-9-]+\.(com|net|org|gov|edu|sa|info|io|co)\b/gi, '');
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+// --- إزالة الرموز والعلامات غير المرغوبة ---
+function removeSymbols(text) {
+  // نحذف كل الرموز غير الحرفية/الرقمية/العربية
+  // نُبقي: الحروف العربية والإنجليزية والأرقام والمسافات وعلامات الترقيم الأساسية
+  text = text.replace(/[^\u0600-\u06FF\u0750-\u077Fa-zA-Z0-9\s\.\,\!\?؟،؛:]/g, ' ');
   return text.replace(/\s+/g, ' ').trim();
 }
 
@@ -236,10 +244,10 @@ fileInput.addEventListener('change', async (e) => {
       return;
     }
 
-    // إزالة الروابط + تصحيح النطق تلقائياً
+    // تنظيف: إزالة الروابط ثم الرموز ثم تصحيح النطق
     pages = pages
       .map(p => removeLinks(p))
-      .map(p => p.replace(/[ \t]+/g, ' ').trim())
+      .map(p => removeSymbols(p))
       .map(p => fixArabicPronunciation(p))
       .filter(p => p.length > 0);
 
@@ -328,9 +336,10 @@ voiceFemale.addEventListener('click', () => {
 });
 
 function speakChunk(text) {
-  const cleanText = removeLinks(text);
+  let cleanText = removeLinks(text);
+  cleanText = removeSymbols(cleanText);
+
   if (!cleanText) {
-    // صفحة فارغة بعد إزالة الروابط → انتقل للتالية
     if (currentPage < pages.length - 1) {
       showPage(currentPage + 1);
       speakChunk(pages[currentPage]);
@@ -339,6 +348,7 @@ function speakChunk(text) {
     }
     return;
   }
+
   const utter = new SpeechSynthesisUtterance(cleanText);
   utter.lang = 'ar-SA';
   utter.rate = parseFloat(speed.value);
