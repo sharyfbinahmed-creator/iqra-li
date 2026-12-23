@@ -8,6 +8,7 @@
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="corrections1.js"></script>
+<script src="corrections2.js"></script>
 <style>
   :root {
     --bg: #fdf6e3;
@@ -574,7 +575,7 @@ const defaultCorrections = {
 
 function getUserCorrections() {
   const text = pronunciationInput.value.trim();
-  const map = { ...defaultCorrections, ...(window.AUTO_CORRECTIONS || {}) };
+  const map = { ...defaultCorrections, ...(window.AUTO_CORRECTIONS || {}), ...(window.AUTO_CORRECTIONS_2 || {}) };
   if (!text) return map;
   text.split('\n').forEach(line => {
     const [word, pron] = line.split('=');
