@@ -4,53 +4,239 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>اقرأ لي</title>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&family=Amiri:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <style>
+  :root {
+    --bg: #fdf6e3;
+    --bg-card: #fffdf7;
+    --text: #2c1810;
+    --text-muted: #8b7355;
+    --accent: #1e6f5c;
+    --accent-light: #2a8a72;
+    --accent-text: #fff;
+    --gold: #c9a227;
+    --gold-soft: #e8d9a0;
+    --border: #d4c5a0;
+    --shadow: rgba(44, 24, 16, 0.08);
+    --input-bg: #f5ecd7;
+    --line-hover: #f0e6cc;
+    --line-active: #1e6f5c;
+    --line-active-text: #fffdf7;
+  }
+  [data-theme="dark"] {
+    --bg: #0f1a17;
+    --bg-card: #1a2b26;
+    --text: #e8e0c8;
+    --text-muted: #a89c80;
+    --accent: #2a8a72;
+    --accent-light: #3aa88c;
+    --accent-text: #0f1a17;
+    --gold: #d4af37;
+    --gold-soft: #4a4030;
+    --border: #2d4a40;
+    --shadow: rgba(0, 0, 0, 0.3);
+    --input-bg: #142420;
+    --line-hover: #253d35;
+    --line-active: #2a8a72;
+    --line-active-text: #0f1a17;
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
-    background: #0f172a; color: #e2e8f0; min-height: 100vh; padding: 16px;
+    font-family: 'Tajawal', 'Segoe UI', Tahoma, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 16px;
+    transition: background 0.3s, color 0.3s;
+    background-image: radial-gradient(circle at 20% 10%, var(--gold-soft) 0%, transparent 40%),
+                      radial-gradient(circle at 80% 90%, var(--gold-soft) 0%, transparent 40%);
+    background-attachment: fixed;
   }
-  h1 { text-align: center; color: #14b8a6; margin-bottom: 16px; font-size: 1.8rem; }
-  .card { background: #1e293b; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+    padding: 0 4px;
+  }
+  h1 {
+    font-family: 'Amiri', 'Tajawal', serif;
+    color: var(--accent);
+    font-size: 2rem;
+    text-align: center;
+    flex: 1;
+    position: relative;
+  }
+  h1::after {
+    content: '۞';
+    display: block;
+    color: var(--gold);
+    font-size: 1rem;
+    margin-top: 4px;
+  }
+  .theme-btn {
+    background: var(--bg-card);
+    border: 2px solid var(--gold);
+    color: var(--gold);
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 1.3rem;
+    transition: transform 0.2s;
+    flex-shrink: 0;
+    padding: 0;
+    margin: 0;
+  }
+  .theme-btn:active { transform: scale(0.9); }
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 18px;
+    margin-bottom: 14px;
+    box-shadow: 0 4px 12px var(--shadow);
+    position: relative;
+  }
+  .card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, transparent, var(--gold), transparent);
+    border-radius: 16px 16px 0 0;
+  }
   button {
-    background: #14b8a6; color: #fff; border: none; border-radius: 8px;
-    padding: 12px 16px; font-size: 1rem; cursor: pointer; width: 100%; margin-bottom: 8px;
+    background: var(--accent);
+    color: var(--accent-text);
+    border: none;
+    border-radius: 10px;
+    padding: 13px 16px;
+    font-size: 1rem;
+    font-family: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    width: 100%;
+    margin-bottom: 8px;
+    transition: background 0.2s, transform 0.1s;
   }
-  button:disabled { background: #475569; }
+  button:active:not(:disabled) { transform: scale(0.98); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
   input[type="file"] {
-    display: block; width: 100%; padding: 12px; background: #334155;
-    color: #e2e8f0; border: none; border-radius: 8px; margin-bottom: 8px; font-size: 1rem;
+    display: block;
+    width: 100%;
+    padding: 12px;
+    background: var(--input-bg);
+    color: var(--text);
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+    margin-bottom: 8px;
+    font-size: 1rem;
+    font-family: inherit;
   }
-  input[type="range"] { width: 100%; margin: 8px 0; }
-  label { display: block; margin-bottom: 6px; color: #94a3b8; font-size: 0.9rem; }
-  #status { text-align: center; color: #94a3b8; font-size: 0.9rem; margin-bottom: 12px; }
-  #progress { text-align: center; color: #14b8a6; font-size: 0.85rem; margin-bottom: 8px; }
+  input[type="range"] {
+    width: 100%;
+    margin: 8px 0;
+    accent-color: var(--accent);
+  }
+  label {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--text-muted);
+    font-size: 0.95rem;
+    font-weight: 500;
+  }
+  #status {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    margin-bottom: 8px;
+  }
+  #progress {
+    text-align: center;
+    color: var(--accent);
+    font-size: 0.85rem;
+    margin-bottom: 4px;
+    font-weight: 500;
+  }
+  #pageInfo {
+    text-align: center;
+    color: var(--accent);
+    font-size: 1rem;
+    margin-bottom: 10px;
+    font-weight: 700;
+  }
   #text {
-    background: #0f172a; padding: 12px; border-radius: 8px; max-height: 45vh;
-    overflow-y: auto; line-height: 1.8; font-size: 1rem; color: #cbd5e1;
+    background: var(--input-bg);
+    padding: 14px;
+    border-radius: 12px;
+    max-height: 45vh;
+    overflow-y: auto;
+    line-height: 2;
+    font-size: 1.05rem;
+    color: var(--text);
+    border: 1px solid var(--border);
   }
   .line {
-    padding: 6px 8px; border-radius: 6px; cursor: pointer;
-    transition: background 0.15s; margin-bottom: 4px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s;
+    margin-bottom: 4px;
+    border-right: 3px solid transparent;
   }
-  .line:hover { background: #1e293b; }
+  .line:hover {
+    background: var(--line-hover);
+    border-right-color: var(--gold);
+  }
   .line.active {
-    background: #14b8a6; color: #0f172a; font-weight: bold;
+    background: var(--line-active);
+    color: var(--line-active-text);
+    font-weight: 700;
+    border-right-color: var(--gold);
   }
   .row { display: flex; gap: 8px; }
   .row button { margin-bottom: 0; }
-  .info { text-align: center; color: #64748b; font-size: 0.85rem; margin-top: 12px; }
-  #pageInfo { text-align: center; color: #14b8a6; font-size: 1rem; margin-bottom: 8px; font-weight: bold; }
+  .info {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    margin-top: 12px;
+    padding: 12px;
+    line-height: 1.8;
+  }
+  .info::before { content: '✦ '; color: var(--gold); }
+  .info::after { content: ' ✦'; color: var(--gold); }
   textarea {
-    width: 100%; min-height: 60px; padding: 8px; border-radius: 8px;
-    background: #0f172a; color: #e2e8f0; border: 1px solid #334155; font-size: 0.9rem;
+    width: 100%;
+    min-height: 60px;
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--input-bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    font-size: 0.9rem;
+    font-family: inherit;
+    resize: vertical;
+  }
+  .voice-btn.active-voice {
+    background: var(--accent);
+    box-shadow: 0 0 0 2px var(--gold);
+  }
+  .voice-btn:not(.active-voice) {
+    background: var(--input-bg);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
   }
 </style>
 </head>
 <body>
-  <h1>اقرأ لي 📖</h1>
+  <header>
+    <h1>اقرأ لي</h1>
+    <button class="theme-btn" id="themeBtn" title="تبديل الوضع">🌙</button>
+  </header>
 
   <div class="card">
     <input type="file" id="fileInput" accept=".txt,.pdf,image/*">
@@ -63,16 +249,16 @@
     <input type="range" id="speed" min="0.5" max="2" step="0.1" value="1">
     <label>الصوت:</label>
     <div class="row">
-      <button id="voiceMale" style="background:#0d9488">رجل</button>
-      <button id="voiceFemale" style="background:#475569">امرأة</button>
+      <button id="voiceMale" class="voice-btn active-voice">رجل</button>
+      <button id="voiceFemale" class="voice-btn">امرأة</button>
     </div>
   </div>
 
   <div class="card">
     <div id="pageInfo">الصفحة 0 من 0</div>
     <div class="row">
-      <button id="prevBtn" disabled>◀ الصفحة السابقة</button>
-      <button id="nextBtn" disabled>الصفحة التالية ▶</button>
+      <button id="prevBtn" disabled>◀ السابقة</button>
+      <button id="nextBtn" disabled>التالية ▶</button>
     </div>
   </div>
 
@@ -88,16 +274,13 @@
   </div>
 
   <div class="card">
-    <label>🔧 أداة تصحيح النطق (اختياري)</label>
-    <div style="font-size:0.8rem; color:#94a3b8; margin-bottom:8px;">
-      اكتب كل كلمة بصيغة: الكلمة=النطق، سطر لكل كلمة.
-    </div>
+    <label>🔧 تصحيح النطق (اختياري)</label>
     <textarea id="pronunciationInput" placeholder="الزمر=الزُّمَر&#10;الله=اللَّه"></textarea>
-    <button id="applyFixBtn" style="margin-top:8px;">تطبيق التصحيح على النص الحالي</button>
+    <button id="applyFixBtn" style="margin-top:8px;">تطبيق التصحيح</button>
   </div>
 
   <div class="info">
-    اضغط على أي سطر لقراءته فوراً • يحفظ موضع القراءة تلقائياً
+    اضغط على أي سطر لقراءته • يُحفظ موضعك تلقائياً
   </div>
 
 <script>
@@ -118,6 +301,7 @@ const voiceMale = document.getElementById('voiceMale');
 const voiceFemale = document.getElementById('voiceFemale');
 const pronunciationInput = document.getElementById('pronunciationInput');
 const applyFixBtn = document.getElementById('applyFixBtn');
+const themeBtn = document.getElementById('themeBtn');
 
 let pages = [];
 let currentPage = 0;
@@ -126,6 +310,25 @@ let pageLines = [];
 let isPlaying = false;
 let worker = null;
 
+// --- الوضع الليلي/النهاري ---
+function applyTheme(theme) {
+  if (theme === 'dark') {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    themeBtn.textContent = '☀️';
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+    themeBtn.textContent = '🌙';
+  }
+  localStorage.setItem('iqra_theme', theme);
+}
+function toggleTheme() {
+  const cur = localStorage.getItem('iqra_theme') || 'light';
+  applyTheme(cur === 'dark' ? 'light' : 'dark');
+}
+themeBtn.addEventListener('click', toggleTheme);
+applyTheme(localStorage.getItem('iqra_theme') || 'light');
+
+// --- حفظ واسترجاع ---
 function saveState() {
   try {
     localStorage.setItem('iqra_page', String(currentPage));
@@ -164,7 +367,6 @@ function removeSymbols(text) {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-// تحويل الأرقام إلى كلمات عربية
 function numberToArabicWords(n) {
   const ones = ['', 'واحد', 'اثنان', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة'];
   const tens = ['', 'عشرة', 'عشرون', 'ثلاثون', 'أربعون', 'خمسون', 'ستون', 'سبعون', 'ثمانون', 'تسعون'];
@@ -194,21 +396,15 @@ function numberToArabicWords(n) {
   return result.trim();
 }
 
-// إصلاح التواريخ الهجرية
 function fixHijriDates(text) {
   const arabicDigits = '٠١٢٣٤٥٦٧٨٩';
   const englishDigits = '0123456789';
   let converted = text.replace(/[٠-٩]/g, d => englishDigits[arabicDigits.indexOf(d)]);
-
-  // سنة هجرية متبوعة بـ هـ أو ه
   converted = converted.replace(/(\d{2,4})\s*هـ?(?=\s|$|،|\.|\)|؛)/g, (match, year) => {
     const num = parseInt(year, 10);
     return numberToArabicWords(num) + ' هجري';
   });
-
-  // صيغة "ت 575" (توفي سنة)
   converted = converted.replace(/ت\s+(\d{2,4})\b/g, 'توفي سنة $1');
-
   return converted;
 }
 
@@ -301,7 +497,7 @@ fileInput.addEventListener('change', async (e) => {
     currentPage = 0; currentLine = 0;
     showPage(0);
     saveState();
-    status.textContent = `✅ تم استخراج ${pages.length} صفحة — اضغط أي سطر لقراءته`;
+    status.textContent = `✅ تم استخراج ${pages.length} صفحة`;
     progress.textContent = '';
     playBtn.disabled = false;
   } catch (err) {
@@ -387,10 +583,12 @@ nextBtn.addEventListener('click', () => {
 speed.addEventListener('input', () => { speedVal.textContent = speed.value; });
 
 voiceMale.addEventListener('click', () => {
-  voiceMale.style.background = '#0d9488'; voiceFemale.style.background = '#475569';
+  voiceMale.classList.add('active-voice');
+  voiceFemale.classList.remove('active-voice');
 });
 voiceFemale.addEventListener('click', () => {
-  voiceFemale.style.background = '#0d9488'; voiceMale.style.background = '#475569';
+  voiceFemale.classList.add('active-voice');
+  voiceMale.classList.remove('active-voice');
 });
 
 function speakLine(index) {
@@ -446,18 +644,15 @@ function nextLineAuto() {
 
 playBtn.addEventListener('click', () => {
   if (pages.length === 0) return;
-
   if (!pageLines || pageLines.length === 0) {
     pageLines = splitPageToLines(pages[currentPage] || '');
   }
   if (currentLine < 0 || currentLine >= pageLines.length) {
     currentLine = 0;
   }
-
   isPlaying = true;
   playBtn.disabled = true;
   stopBtn.disabled = false;
-
   speechSynthesis.cancel();
   speakLine(currentLine);
 });
