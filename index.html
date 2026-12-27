@@ -262,6 +262,10 @@
     color: var(--text-muted);
     margin-top: 2px;
   }
+  .book-meta.partial {
+    color: var(--gold);
+    font-weight: 700;
+  }
   .book-actions { display: flex; gap: 6px; flex-shrink: 0; }
   .book-actions button {
     width: auto;
@@ -386,6 +390,7 @@ let savedFileType = null;
 let lastProcessedPage = 0;
 let savedPages = [];
 let canResume = false;
+let partialBookId = null;
 
 let db = null;
 function openDB() {
@@ -454,10 +459,21 @@ async function renderLibrary() {
     div.className = 'book-item';
     const date = book.lastRead ? new Date(book.lastRead).toLocaleDateString('ar-SA') : '—';
     const currentPageNum = (book.lastPage || 0) + 1;
+    const isPartial = book.partial === true;
+    const totalPages = book.totalPages || book.pages.length;
+    const extractedPages = book.pages.length;
+
+    let meta;
+    if (isPartial) {
+      meta = `<span class="partial">⚠ جزئي — ${extractedPages}/${totalPages} صفحة</span> • ${date}`;
+    } else {
+      meta = `${extractedPages} صفحة • آخر قراءة: صفحة ${currentPageNum} • ${date}`;
+    }
+
     div.innerHTML = `
       <div class="book-info">
         <div class="book-title">📖 ${book.name}</div>
-        <div class="book-meta">${book.pages.length} صفحة • آخر قراءة: صفحة ${currentPageNum} • ${date}</div>
+        <div class="book-meta">${meta}</div>
       </div>
       <div class="book-actions">
         <button class="btn-open" data-id="${book.id}">فتح</button>
@@ -497,7 +513,12 @@ async function openBook(id) {
   showPage(currentPage);
   activeBookBadge.textContent = `📖 يقرأ الآن: ${book.name}`;
   playBtn.disabled = false;
-  status.textContent = `⏯ استئناف من الصفحة ${currentPage + 1} — اضغط اقرأ`;
+
+  if (book.partial) {
+    status.textContent = `⚠ كتاب جزئي (${book.pages.length}/${book.totalPages} صفحة) — يمكنك قراءته أو إكمال معالجته`;
+  } else {
+    status.textContent = `⏯ استئناف من الصفحة ${currentPage + 1} — اضغط اقرأ`;
+  }
 }
 
 async function saveCurrentBook() {
@@ -620,7 +641,7 @@ async function getOcrWorker() {
 
 cancelBtn.addEventListener('click', () => {
   cancelProcessing = true;
-  status.textContent = '⏹ جارٍ إيقاف المعالجة... سيتم حفظ الصفحات الجاهزة';
+  status.textContent = '⏹ جارٍ إيقاف المعالجة... سيتم حفظ الصفحات الجاهزة في المكتبة';
 });
 
 resumeBtn.addEventListener('click', async () => {
@@ -633,6 +654,33 @@ resumeBtn.addEventListener('click', async () => {
   cancelProcessing = false;
   await continueProcessing();
 });
+
+// حفظ جزئي في المكتبة بعد كل صفحة
+async function savePartialBook(bookName, pagesArray, lastPage, totalPages) {
+  // ابحث عن كتاب سابق بنفس الاسم
+  const existingBooks = await getAllBooks();
+  let book = existingBooks.find(b => b.name === bookName);
+
+  if (!book) {
+    book = {
+      id: 'book_' + Date.now(),
+      name: bookName,
+      pages: pagesArray,
+      lastPage: 0,
+      lastLine: 0,
+      lastRead: Date.now(),
+      partial: true,
+      totalPages: totalPages
+    };
+  } else {
+    book.pages = pagesArray;
+    book.partial = true;
+    book.totalPages = totalPages;
+    book.lastRead = Date.now();
+  }
+  await saveBookToDB(book);
+  return book;
+}
 
 fileInput.addEventListener('change', async (e) => {
   const file = e.target.files[0];
@@ -661,6 +709,8 @@ fileInput.addEventListener('change', async (e) => {
     } else if (ext === 'pdf') {
       const arrayBuffer = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      const totalPages = pdf.numPages;
+
       for (let i = 1; i <= pdf.numPages; i++) {
         if (cancelProcessing || document.hidden) {
           cancelProcessing = true;
@@ -683,8 +733,22 @@ fileInput.addEventListener('change', async (e) => {
           }
           pageText = (await ocrImage(imgBlob)).trim();
         }
-        if (pageText.length > 0) savedPages.push(pageText);
-        lastProcessedPage = i;
+        if (pageText.length > 0) {
+          let cleanPage = removeLinks(pageText);
+          cleanPage = removeSymbols(cleanPage);
+          cleanPage = fixArabicPronunciation(cleanPage);
+          if (cleanPage.length > 0) {
+            savedPages.push(cleanPage);
+            lastProcessedPage = i;
+
+            // حفظ جزئي بعد كل صفحة
+            await savePartialBook(file.name, savedPages, lastProcessedPage, totalPages);
+            await renderLibrary();
+            progress.textContent = `✅ تم حفظ ${savedPages.length} صفحة من ${totalPages} في المكتبة`;
+          }
+        } else {
+          lastProcessedPage = i;
+        }
       }
     } else {
       status.textContent = 'صيغة غير مدعومة';
@@ -692,37 +756,30 @@ fileInput.addEventListener('change', async (e) => {
       return;
     }
 
-    pages = pages.concat(savedPages)
-      .map(p => removeLinks(p))
-      .map(p => removeSymbols(p))
-      .map(p => fixArabicPronunciation(p))
-      .filter(p => p.length > 0);
-
     cancelBtn.style.display = 'none';
 
     if (cancelProcessing && canResume) {
-      status.textContent = `⏹ تم الإيقاف عند الصفحة ${lastProcessedPage} — اضغط «إكمال المعالجة» للاستئناف`;
+      status.textContent = `⏹ تم الإيقاف عند الصفحة ${lastProcessedPage} — الصفحات المستخرجة محفوظة في المكتبة`;
       resumeBtn.style.display = 'block';
+      await renderLibrary();
       return;
     }
 
-    if (pages.length === 0) {
+    if (savedPages.length === 0) {
       status.textContent = cancelProcessing ? '⏹ تم إيقاف المعالجة — لم تُستخرج صفحات بعد' : 'لم يُستخرج نص';
       return;
     }
 
+    // جلب الكتاب المحفوظ (جزئي أو كامل)
     const existingBooks = await getAllBooks();
     const existing = existingBooks.find(b => b.name === file.name);
-
-    let resumePage = 0;
-    let resumeLine = 0;
 
     if (existing) {
       currentBookId = existing.id;
       currentBookName = existing.name;
-      pages = existing.pages;
-      resumePage = existing.lastPage || 0;
-      resumeLine = existing.lastLine || 0;
+      existing.pages = savedPages;
+      existing.partial = false;
+      existing.totalPages = savedPages.length;
       existing.lastRead = Date.now();
       await saveBookToDB(existing);
     } else {
@@ -731,25 +788,24 @@ fileInput.addEventListener('change', async (e) => {
       const book = {
         id: currentBookId,
         name: currentBookName,
-        pages: pages,
+        pages: savedPages,
         lastPage: 0,
         lastLine: 0,
-        lastRead: Date.now()
+        lastRead: Date.now(),
+        partial: false,
+        totalPages: savedPages.length
       };
       await saveBookToDB(book);
     }
 
     await renderLibrary();
 
-    currentPage = resumePage;
-    currentLine = resumeLine;
-    if (currentPage >= pages.length) currentPage = 0;
-
+    pages = existing ? existing.pages : savedPages;
+    currentPage = 0;
+    currentLine = 0;
     showPage(currentPage);
     activeBookBadge.textContent = `📖 يقرأ الآن: ${currentBookName}`;
-    status.textContent = existing
-      ? `⏯ استئناف من الصفحة ${currentPage + 1} (كتاب موجود — لم تُستبدل الصفحات)`
-      : `✅ تم استخراج ${pages.length} صفحة — محفوظ في المكتبة`;
+    status.textContent = `✅ تم استخراج ${pages.length} صفحة — محفوظ في المكتبة`;
     progress.textContent = '';
     playBtn.disabled = false;
   } catch (err) {
@@ -765,6 +821,8 @@ async function continueProcessing() {
 
   if (ext === 'pdf') {
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const totalPages = pdf.numPages;
+
     for (let i = lastProcessedPage + 1; i <= pdf.numPages; i++) {
       if (cancelProcessing || document.hidden) {
         cancelProcessing = true;
@@ -787,26 +845,33 @@ async function continueProcessing() {
         }
         pageText = (await ocrImage(imgBlob)).trim();
       }
-      if (pageText.length > 0) savedPages.push(pageText);
-      lastProcessedPage = i;
+      if (pageText.length > 0) {
+        let cleanPage = removeLinks(pageText);
+        cleanPage = removeSymbols(cleanPage);
+        cleanPage = fixArabicPronunciation(cleanPage);
+        if (cleanPage.length > 0) {
+          savedPages.push(cleanPage);
+          lastProcessedPage = i;
+          await savePartialBook(savedFile.name, savedPages, lastProcessedPage, totalPages);
+          await renderLibrary();
+          progress.textContent = `✅ تم حفظ ${savedPages.length} صفحة من ${totalPages}`;
+        }
+      } else {
+        lastProcessedPage = i;
+      }
     }
   }
 
   cancelBtn.style.display = 'none';
 
-  pages = savedPages
-    .map(p => removeLinks(p))
-    .map(p => removeSymbols(p))
-    .map(p => fixArabicPronunciation(p))
-    .filter(p => p.length > 0);
-
   if (cancelProcessing && canResume) {
-    status.textContent = `⏹ تم الإيقاف عند الصفحة ${lastProcessedPage} — اضغط «إكمال المعالجة» للاستئناف`;
+    status.textContent = `⏹ تم الإيقاف عند الصفحة ${lastProcessedPage} — الصفحات محفوظة في المكتبة`;
     resumeBtn.style.display = 'block';
+    await renderLibrary();
     return;
   }
 
-  if (pages.length === 0) {
+  if (savedPages.length === 0) {
     status.textContent = 'لم يُستخرج نص';
     return;
   }
@@ -817,7 +882,9 @@ async function continueProcessing() {
   if (existing) {
     currentBookId = existing.id;
     currentBookName = existing.name;
-    existing.pages = pages;
+    existing.pages = savedPages;
+    existing.partial = false;
+    existing.totalPages = savedPages.length;
     existing.lastRead = Date.now();
     await saveBookToDB(existing);
   } else {
@@ -826,15 +893,18 @@ async function continueProcessing() {
     const book = {
       id: currentBookId,
       name: currentBookName,
-      pages: pages,
+      pages: savedPages,
       lastPage: 0,
       lastLine: 0,
-      lastRead: Date.now()
+      lastRead: Date.now(),
+      partial: false,
+      totalPages: savedPages.length
     };
     await saveBookToDB(book);
   }
 
   await renderLibrary();
+  pages = savedPages;
   currentPage = 0;
   currentLine = 0;
   showPage(0);
