@@ -289,8 +289,14 @@
     font-weight: 700;
   }
 
+  /* ===== تكبير الخطوط للكمبيوتر ===== */
   @media (min-width: 768px) {
-    body { font-size: 18px; padding: 24px; max-width: 1000px; margin: 0 auto; }
+    body {
+      font-size: 18px;
+      padding: 24px;
+      max-width: 1000px;
+      margin: 0 auto;
+    }
     h1 { font-size: 3rem; }
     .theme-btn { width: 56px; height: 56px; font-size: 1.6rem; }
     .card { padding: 24px; margin-bottom: 18px; }
@@ -300,7 +306,12 @@
     #status { font-size: 1.2rem; }
     #progress { font-size: 1.1rem; }
     #pageInfo { font-size: 1.4rem; }
-    #text { font-size: 1.6rem; line-height: 2.4; padding: 22px; max-height: 50vh; }
+    #text {
+      font-size: 1.6rem;
+      line-height: 2.4;
+      padding: 22px;
+      max-height: 50vh;
+    }
     .line { padding: 14px 16px; font-size: 1.6rem; }
     .book-title { font-size: 1.35rem; }
     .book-meta { font-size: 1.05rem; }
@@ -410,6 +421,7 @@ let savedFileType = null;
 let lastProcessedPage = 0;
 let savedPages = [];
 let canResume = false;
+let partialBookId = null;
 
 let db = null;
 function openDB() {
@@ -653,11 +665,8 @@ applyFixBtn.addEventListener('click', () => {
   alert('✅ تم تطبيق التصحيح');
 });
 
-// ===== OCR محسّن =====
 async function getOcrWorker() {
-  if (!worker) {
-    worker = await Tesseract.createWorker(['ara', 'eng']);
-  }
+  if (!worker) worker = await Tesseract.createWorker('ara');
   return worker;
 }
 
@@ -760,6 +769,7 @@ fileInput.addEventListener('change', async (e) => {
           if (cleanPage.length > 0) {
             savedPages.push(cleanPage);
             lastProcessedPage = i;
+
             await savePartialBook(file.name, savedPages, lastProcessedPage, totalPages);
             await renderLibrary();
             progress.textContent = `✅ تم حفظ ${savedPages.length} صفحة من ${totalPages} في المكتبة`;
@@ -944,69 +954,32 @@ function splitIntoPages(text) {
   return result.length ? result : [clean];
 }
 
-// ===== تحسين الصورة قبل OCR =====
 async function pdfPageToImage(pdf, pageNum) {
   const page = await pdf.getPage(pageNum);
-  const viewport = page.getViewport({ scale: 3 });
+  const viewport = page.getViewport({ scale: 2 });
   const canvas = document.createElement('canvas');
   canvas.width = viewport.width;
   canvas.height = viewport.height;
   const ctx = canvas.getContext('2d');
   await page.render({ canvasContext: ctx, viewport }).promise;
 
-  // 1) grayscale + تباين تكيفي
   const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const data = imgData.data;
-
-  // حساب متوسط السطوع
-  let sum = 0, count = 0;
   for (let i = 0; i < data.length; i += 4) {
     const gray = 0.299 * data[i] + 0.587 * data[i+1] + 0.114 * data[i+2];
-    sum += gray;
-    count++;
-  }
-  const avg = sum / count;
-  const threshold = avg * 0.85;
-
-  // تحسين: grayscale + تباين
-  for (let i = 0; i < data.length; i += 4) {
-    const gray = 0.299 * data[i] + 0.587 * data[i+1] + 0.114 * data[i+2];
-    let enhanced;
-    if (gray > threshold * 1.3) {
-      enhanced = 255;
-    } else if (gray < threshold * 0.7) {
-      enhanced = 0;
-    } else {
-      enhanced = Math.min(255, Math.max(0, ((gray - threshold * 0.7) / (threshold * 0.6)) * 255));
-    }
+    const enhanced = gray > 140 ? 255 : (gray < 100 ? 0 : (gray - 100) * 4.5);
     data[i] = data[i+1] = data[i+2] = enhanced;
   }
   ctx.putImageData(imgData, 0, 0);
 
-  // 2) إضافة هوامش بيضاء (padding)
-  const pad = Math.floor(canvas.width * 0.02);
-  const padded = document.createElement('canvas');
-  padded.width = canvas.width + pad * 2;
-  padded.height = canvas.height + pad * 2;
-  const pctx = padded.getContext('2d');
-  pctx.fillStyle = '#ffffff';
-  pctx.fillRect(0, 0, padded.width, padded.height);
-  pctx.drawImage(canvas, pad, pad);
-
   return new Promise(resolve => {
-    padded.toBlob(blob => resolve(blob), 'image/png');
+    canvas.toBlob(blob => resolve(blob), 'image/png');
   });
 }
 
 async function ocrImage(fileOrBlob) {
   status.textContent = 'جارٍ OCR...';
   const w = await getOcrWorker();
-  try {
-    await w.setParameters({
-      tessedit_pageseg_mode: '6',
-      preserve_interword_spaces: '1'
-    });
-  } catch (e) {}
   const result = await w.recognize(fileOrBlob);
   return result.data.text;
 }
