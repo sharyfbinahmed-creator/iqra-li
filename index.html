@@ -329,6 +329,12 @@
 
   <div class="card">
     <input type="file" id="fileInput" accept=".txt,.pdf,image/*">
+    <label for="ocrMode" style="margin-top:10px;">طريقة استخراج نص PDF:</label>
+    <select id="ocrMode" style="width:100%;padding:12px;border-radius:10px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);font-family:'Amiri',serif;font-size:1rem;">
+      <option value="ocr" selected>OCR لكل الصفحات المصوّرة والرقمية (أنسب للكتب القديمة)</option>
+      <option value="auto">استخدام النص الأصلي إذا كان واضحاً، وOCR عند الحاجة</option>
+    </select>
+    <div class="book-meta" style="margin-top:6px;">يمكن تغيير هذا الخيار قبل رفع الكتاب. تشغيل OCR لكل الصفحات أبطأ، وقد يحتاج النص إلى مراجعة.</div>
     <div id="status">اختر كتاباً أو صورة لبدء القراءة</div>
     <div id="progress"></div>
     <div class="row" style="margin-top:8px">
@@ -386,6 +392,7 @@
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
 const fileInput = document.getElementById('fileInput');
+const ocrMode = document.getElementById('ocrMode');
 const status = document.getElementById('status');
 const progress = document.getElementById('progress');
 const textDiv = document.getElementById('text');
@@ -642,12 +649,20 @@ function getUserCorrections() {
   return map;
 }
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function fixArabicPronunciation(text) {
   const corrections = getUserCorrections();
   let fixed = text;
-  for (const [word, pron] of Object.entries(corrections)) {
-    const re = new RegExp(`\\b${word}\\b`, 'g');
-    fixed = fixed.replace(re, pron);
+  // استبدال العبارات الأطول أولاً، مع حدود تناسب الحروف العربية بدلاً من \\b.
+  const entries = Object.entries(corrections).sort((a, b) => b[0].length - a[0].length);
+  for (const [word, pron] of entries) {
+    if (!word) continue;
+    const escaped = escapeRegExp(word);
+    const re = new RegExp(`(^|[^\\p{L}\\p{M}\\p{N}])(${escaped})(?=$|[^\\p{L}\\p{M}\\p{N}])`, 'gu');
+    fixed = fixed.replace(re, (match, prefix) => prefix + pron);
   }
   return fixed;
 }
@@ -666,7 +681,10 @@ applyFixBtn.addEventListener('click', () => {
 });
 
 async function getOcrWorker() {
-  if (!worker) worker = await Tesseract.createWorker('ara');
+  if (!worker) {
+    worker = await Tesseract.createWorker('ara');
+    await worker.setParameters({ preserve_interword_spaces: '1' });
+  }
   return worker;
 }
 
@@ -711,6 +729,18 @@ async function savePartialBook(bookName, pagesArray, lastPage, totalPages) {
   return book;
 }
 
+function shouldRunOcrOnPdfText(text) {
+  if (ocrMode.value === 'ocr') return true;
+  const value = (text || '').trim();
+  if (value.length < 40) return true;
+  const arabicLetters = (value.match(/[\\u0600-\\u06FF\\u0750-\\u077F]/g) || []).length;
+  const letters = (value.match(/[\\p{L}]/gu) || []).length;
+  const replacementChars = (value.match(/[�□]/g) || []).length;
+  const suspicious = (value.match(/[|_~`]/g) || []).length;
+  const arabicRatio = letters ? arabicLetters / letters : 0;
+  return arabicRatio < 0.35 || replacementChars > 0 || suspicious > Math.max(3, value.length * 0.02);
+}
+
 fileInput.addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -751,8 +781,8 @@ fileInput.addEventListener('change', async (e) => {
         const page = await pdf.getPage(i);
         const content = await page.getTextContent();
         let pageText = content.items.map(item => item.str).join(' ').trim();
-        if (pageText.length < 10) {
-          progress.textContent = `صفحة ${i} مصورة — جارٍ OCR محسّن...`;
+        if (shouldRunOcrOnPdfText(pageText)) {
+          progress.textContent = `صفحة ${i} — جارٍ التعرف الضوئي على النص (OCR)...`;
           const imgBlob = await pdfPageToImage(pdf, i);
           if (cancelProcessing || document.hidden) {
             cancelProcessing = true;
@@ -861,8 +891,8 @@ async function continueProcessing() {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
       let pageText = content.items.map(item => item.str).join(' ').trim();
-      if (pageText.length < 10) {
-        progress.textContent = `صفحة ${i} مصورة — جارٍ OCR...`;
+      if (shouldRunOcrOnPdfText(pageText)) {
+        progress.textContent = `صفحة ${i} — جارٍ التعرف الضوئي على النص (OCR)...`;
         const imgBlob = await pdfPageToImage(pdf, i);
         if (cancelProcessing || document.hidden) {
           cancelProcessing = true;
@@ -956,24 +986,31 @@ function splitIntoPages(text) {
 
 async function pdfPageToImage(pdf, pageNum) {
   const page = await pdf.getPage(pageNum);
-  const viewport = page.getViewport({ scale: 2 });
+  // دقة أعلى تساعد في قراءة الحروف الصغيرة في الكتب القديمة.
+  const viewport = page.getViewport({ scale: 3 });
   const canvas = document.createElement('canvas');
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
-  const ctx = canvas.getContext('2d');
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   await page.render({ canvasContext: ctx, viewport }).promise;
 
+  // تحسين التباين دون تحويل الصورة إلى أبيض/أسود قاسٍ قد يمحو النقاط والتشكيل.
   const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const data = imgData.data;
   for (let i = 0; i < data.length; i += 4) {
-    const gray = 0.299 * data[i] + 0.587 * data[i+1] + 0.114 * data[i+2];
-    const enhanced = gray > 140 ? 255 : (gray < 100 ? 0 : (gray - 100) * 4.5);
-    data[i] = data[i+1] = data[i+2] = enhanced;
+    const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    const enhanced = Math.max(0, Math.min(255, (gray - 128) * 1.2 + 128));
+    data[i] = enhanced;
+    data[i + 1] = enhanced;
+    data[i + 2] = enhanced;
   }
   ctx.putImageData(imgData, 0, 0);
 
-  return new Promise(resolve => {
-    canvas.toBlob(blob => resolve(blob), 'image/png');
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (blob) resolve(blob);
+      else reject(new Error('تعذر تجهيز صورة الصفحة لعملية OCR'));
+    }, 'image/png');
   });
 }
 
